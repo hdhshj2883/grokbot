@@ -1,0 +1,631 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>两个 AI 互出 1000 道数学题</title>
+<style>
+  html, body { margin: 0; background: #000; }
+  body { display: flex; justify-content: center; }
+  canvas { width: min(100vw, calc(100vh * 9 / 16)); height: auto; image-rendering: pixelated; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script src="timeline.js"></script>
+<script>
+const T = window.TIMELINE;
+const C = document.getElementById('c');
+const g = C.getContext('2d');
+const W = T.W, H = T.H;
+const PX = 'Unifont';
+const HEI = '"WenQuanYi Zen Hei"';
+
+const COL = {
+  bg: '#0b0e1f', grid: '#121733', hud: '#e8ecff', dim: '#7c86b8', panel: '#121838',
+  L: '#ff9f43', R: '#2ed1c4', ink: '#1a1a2e', yellow: '#ffd93d', red: '#ff4d4d', green: '#6bdc5a',
+};
+// 0–9 每个数字一种颜色
+const DIGIT_COL = ['#8b93c9', '#ff4d4d', '#ff9f43', '#ffd93d', '#6bdc5a', '#2ed1c4', '#4d8bff', '#b06bff', '#ff6bd6', '#ffffff'];
+const barH = (d) => 14 + d * 9;
+
+// 布局（纵向 9:16，重要内容避开抖音底部文案区）
+const CHAT_TOP = 380, CHAT_BOT = 1110;
+const SPRITE_Y = 1165, SCALE = 12;
+const SUB_Y = 1470;
+const KEYS_Y = 1640;
+
+const AUDIO = T.audioEvents();
+const NOTES = AUDIO.filter((e) => e.type === 'note');
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const easeOut = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
+const font = (size, fam = PX, weight = '') => (g.font = `${weight} ${size}px ${fam}`.trim());
+
+function hash(i) {
+  let x = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+function text(str, x, y, { size = 48, fam = PX, color = COL.hud, align = 'left', base = 'middle', weight = '', stroke = 0, strokeColor = '#000' } = {}) {
+  font(size, fam, weight);
+  g.textAlign = align;
+  g.textBaseline = base;
+  if (stroke) {
+    g.lineJoin = 'round';
+    g.lineWidth = stroke;
+    g.strokeStyle = strokeColor;
+    g.strokeText(str, x, y);
+  }
+  g.fillStyle = color;
+  g.fillText(str, x, y);
+}
+
+function wrap(str, maxW) {
+  const lines = [];
+  let cur = '';
+  // 英文单词（如 token、CLAUDE.md）不拆开
+  for (const unit of str.match(/[A-Za-z0-9.]+|./gu)) {
+    if (cur && g.measureText(cur + unit).width > maxW && !'，。！？、：；」）—…'.includes(unit)) {
+      lines.push(cur);
+      cur = unit.trimStart();
+    } else cur += unit;
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+// 像素边框矩形
+function pixBox(x, y, w, h, fill, border, bw = 6) {
+  g.fillStyle = border;
+  g.fillRect(x + bw, y, w - 2 * bw, h);
+  g.fillRect(x, y + bw, w, h - 2 * bw);
+  g.fillStyle = fill;
+  g.fillRect(x + bw, y + bw, w - 2 * bw, h - 2 * bw);
+}
+
+/* ---------- 背景 ---------- */
+function drawBg(t) {
+  g.fillStyle = COL.bg;
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = COL.grid;
+  for (let x = 0; x < W; x += 60) g.fillRect(x, 0, 2, H);
+  for (let y = 0; y < H; y += 60) g.fillRect(0, y, W, 2);
+  // 星点
+  for (let i = 0; i < 40; i++) {
+    const a = 0.3 + 0.7 * Math.abs(Math.sin(t * (0.5 + hash(i)) + i));
+    g.fillStyle = `rgba(232,236,255,${a * 0.35})`;
+    g.fillRect(Math.floor(hash(i + 7) * W / 6) * 6, Math.floor(hash(i + 99) * 1600 / 6) * 6, 6, 6);
+  }
+}
+
+/* ---------- 顶部 HUD ---------- */
+function drawHUD(t) {
+  text('情景演示动画 · 非真实实验录屏', W / 2, 34, { size: 32, color: COL.dim, align: 'center' });
+  pixBox(40, 64, 1000, 200, '#10153a', '#3a4690');
+  const round = Math.floor(T.interp(T.rounds, t));
+  const ctx = T.interp(T.ctx, t);
+  text('第', 80, 140, { size: 48, color: COL.dim });
+  text(String(round).padStart(4, '0'), 140, 140, { size: 96, color: COL.yellow });
+  text('题', 345, 140, { size: 48, color: COL.dim });
+  text('/ 1000 · 互相出题', 80, 222, { size: 32, color: COL.dim });
+
+  text('上下文窗口', 600, 108, { size: 32, color: COL.dim });
+  const segs = 20, filled = Math.round((ctx / 100) * segs);
+  const color = ctx < 60 ? COL.green : ctx < 85 ? COL.yellow : COL.red;
+  const blink = ctx >= 95 ? 0.45 + 0.55 * Math.abs(Math.sin(t * 7)) : 1;
+  for (let i = 0; i < segs; i++) {
+    g.fillStyle = i < filled ? color : '#232a55';
+    g.globalAlpha = i < filled ? blink : 1;
+    g.fillRect(600 + i * 20, 136, 16, 48);
+  }
+  g.globalAlpha = 1;
+  text(`${Math.floor(ctx)}%`, 1000, 222, { size: 48, color, align: 'right' });
+}
+
+function drawChapter(t, scene) {
+  if (!scene.chapter) return;
+  const p = easeOut((t - scene.t0) / 0.35);
+  font(40);
+  const w = g.measureText(scene.chapter).width + 64;
+  g.globalAlpha = p;
+  pixBox(W / 2 - w / 2, 290 - (1 - p) * 30, w, 64, '#1d2550', COL.yellow, 4);
+  text(scene.chapter, W / 2, 323 - (1 - p) * 30, { size: 40, color: COL.yellow, align: 'center' });
+  g.globalAlpha = 1;
+}
+
+/* ---------- 像素角色 ---------- */
+const SPRITE = {
+  L: [
+    '......a.......',
+    '.....aaa......',
+    '......a.......',
+    '......a.......',
+    '......a.......',
+    '...bbbbbbbb...',
+    '..bbbbbbbbbb..',
+    '.bbwwbbbbwwbb.',
+    '.bbwdbbbbwdbb.',
+    '.bbbbbbbbbbbb.',
+    '.bbbbddddbbbb.',
+    '..bbbbbbbbbb..',
+    '...bbbbbbbb...',
+    '...bb....bb...',
+  ],
+  R: [
+    '..............',
+    '....aaaaaa....',
+    '...a......a...',
+    '..a.bbbbbb.a..',
+    '..abbbbbbbba..',
+    '.aabbbbbbbbaa.',
+    '.aabwwbbwwbaa.',
+    '.aabwdbbwdbaa.',
+    '..bbbbbbbbbb..',
+    '..bbbbddbbbb..',
+    '..bbbbbbbbbb..',
+    '...bbbbbbbb...',
+    '...bb....bb...',
+    '..............',
+  ],
+};
+const EYE_ROWS = { L: [7, 8], R: [6, 7] };
+const ACCENT = { L: COL.yellow, R: '#e8ecff' };
+
+function drawSprite(side, x, y, { blink = false, tired = false } = {}) {
+  const rows = SPRITE[side];
+  rows.forEach((row, r) => {
+    [...row].forEach((ch, c) => {
+      if (ch === '.') return;
+      let col = ch === 'b' ? COL[side] : ch === 'a' ? ACCENT[side] : ch === 'w' ? '#ffffff' : COL.ink;
+      if (EYE_ROWS[side].includes(r) && (ch === 'w' || ch === 'd')) {
+        if (blink) col = COL[side];
+        if (tired) col = r === EYE_ROWS[side][1] ? COL.ink : COL[side];
+      }
+      g.fillStyle = col;
+      g.fillRect(x + c * SCALE, y + r * SCALE, SCALE, SCALE);
+    });
+  });
+}
+
+function speakingSide(t) {
+  let side = null;
+  for (const m of T.messages) {
+    if (m.t <= t && t <= m.t + T.msgDuration(m) + 0.2) side = m.side;
+  }
+  return side;
+}
+
+function drawChars(t, scene) {
+  const sp = speakingSide(t);
+  const tired = scene.id === 'tired' && t > 60.5;
+  const pos = { L: 170, R: W - 170 - 14 * SCALE };
+  for (const side of ['L', 'R']) {
+    const phase = side === 'L' ? 0 : 1.3;
+    let dy = Math.round(Math.sin(t * 2 + phase) * 4);
+    if (sp === side) dy = -Math.round(Math.abs(Math.sin(t * 16)) * 10);
+    if (tired) dy = 10;
+    const blink = ((t + phase) % 3.1) < 0.12;
+    drawSprite(side, pos[side], SPRITE_Y + dy, { blink, tired });
+    text(side === 'L' ? '小加' : '小减', pos[side] + 7 * SCALE, SPRITE_Y + 14 * SCALE + 30, { size: 32, color: COL[side], align: 'center' });
+  }
+  // 新会话里的问号
+  if (scene.id === 'new' && t > 71.4) {
+    const p = easeOut((t - 71.4) / 0.3);
+    text('?', pos.R + 7 * SCALE + 70, SPRITE_Y - 20 - p * 20, { size: 96, color: COL.yellow, align: 'center' });
+  }
+  if (tired) {
+    text('z', pos.L + 150, SPRITE_Y - 10 - ((t * 30) % 40), { size: 48, color: COL.dim });
+    text('z', pos.R + 150, SPRITE_Y - 30 - ((t * 30 + 20) % 40), { size: 48, color: COL.dim });
+  }
+  // 地面
+  g.fillStyle = '#232a55';
+  g.fillRect(40, SPRITE_Y + 14 * SCALE + 4, 1000, 6);
+}
+
+/* ---------- 对话气泡 ---------- */
+const BUBBLE_FILL = { L: '#ffe8cc', R: '#cff7f2' };
+const GAP = 22;
+
+function measure(m) {
+  if (m.glyphs) {
+    const w = 60 + m.glyphs.length * 46;
+    return { w: Math.max(w, 180), h: 170 };
+  }
+  font(48);
+  const lines = wrap(m.text, 720);
+  const w = Math.max(...lines.map((l) => g.measureText(l).width)) + 56;
+  return { w, h: lines.length * 58 + 42, lines };
+}
+
+// 一串数字方块：高度 = 数值，'=' 是等号
+function drawDigits(digits, x, base, shown, freshAt) {
+  digits.forEach((d, i) => {
+    const cx = x + i * 46;
+    if (i >= shown) return;
+    const fresh = freshAt != null && freshAt(i);
+    if (d === '=') {
+      g.fillStyle = fresh ? '#ffffff' : COL.ink;
+      g.fillRect(cx + 4, base - 50, 26, 7);
+      g.fillRect(cx + 4, base - 34, 26, 7);
+      return;
+    }
+    const h = barH(d);
+    g.fillStyle = fresh ? '#ffffff' : DIGIT_COL[d];
+    g.fillRect(cx, base - h, 34, h);
+    g.fillStyle = 'rgba(26,26,46,0.55)';
+    g.fillRect(cx, base - 5, 34, 5);
+  });
+}
+
+function drawBubble(it, y, t, alpha) {
+  const { m, w, h } = it;
+  const x = m.side === 'L' ? 60 : W - 60 - w;
+  g.globalAlpha = alpha;
+  pixBox(x, y, w, h, BUBBLE_FILL[m.side], COL[m.side], 6);
+  // 小尾巴
+  g.fillStyle = COL[m.side];
+  const tx = m.side === 'L' ? x + 40 : x + w - 52;
+  g.fillRect(tx, y + h, 12, 12);
+  g.fillRect(m.side === 'L' ? tx - 12 : tx + 12, y + h + 12, 12, 12);
+
+  if (m.glyphs) {
+    const base = y + 140;
+    g.fillStyle = 'rgba(26,26,46,0.25)';
+    g.fillRect(x + 18, base, w - 36, 3);
+    const shown = Math.floor((t - m.t) / T.GLYPH_STEP) + 1;
+    drawDigits(m.glyphs, x + 32, base, shown, (i) => t - m.t - i * T.GLYPH_STEP < 0.08);
+  } else {
+    const n = Math.floor((t - m.t) * T.CPS) + 1;
+    let left = n;
+    it.lines.forEach((line, i) => {
+      const chars = [...line];
+      const part = chars.slice(0, clamp(left, 0, chars.length)).join('');
+      left -= chars.length;
+      text(part, x + 28, y + 21 + 29 + i * 58, { size: 48, color: COL.ink });
+    });
+  }
+  g.globalAlpha = 1;
+}
+
+function drawChat(t, sceneId) {
+  const vis = T.messages.filter((m) => m.scene === sceneId && m.t <= t);
+  if (!vis.length) return;
+  const items = vis.map((m) => ({ m, ...measure(m) }));
+  const last = items[items.length - 1];
+  const p = easeOut((t - last.m.t) / 0.18);
+  let total = items.reduce((s, it) => s + it.h + GAP + 12, 0) - GAP - 12;
+  total -= (1 - p) * (last.h + GAP + 12);
+  let y = Math.min(CHAT_TOP, CHAT_BOT - total);
+  g.save();
+  g.beginPath();
+  g.rect(0, CHAT_TOP - 6, W, CHAT_BOT - CHAT_TOP + 30);
+  g.clip();
+  for (const it of items) {
+    drawBubble(it, Math.round(y), t, it === last ? p : 1);
+    y += it.h + GAP + 12;
+  }
+  g.restore();
+}
+
+/* ---------- 各场景的特写画面 ---------- */
+function drawOpen(t) {
+  const lines = [
+    ['两个 AI 互相出', 0.4, COL.hud, 80],
+    ['1000 道数学题', 1.0, COL.hud, 96],
+    ['会发生什么？', 1.8, COL.yellow, 80],
+  ];
+  lines.forEach(([s, t0, color, size], i) => {
+    if (t < t0) return;
+    const p = easeOut((t - t0) / 0.25);
+    const scale = 1.4 - 0.4 * p;
+    g.save();
+    g.translate(W / 2, 560 + i * 150);
+    g.scale(scale, scale);
+    g.globalAlpha = p;
+    text(s, 0, 0, { size, color, align: 'center' });
+    g.restore();
+  });
+  g.globalAlpha = 1;
+  // 方块装饰
+  if (t > 2.5) {
+    [1, 3, 5, 7, 9, 6, 2].forEach((d, i) => {
+      const p = easeOut((t - 2.5 - i * 0.12) / 0.3);
+      g.globalAlpha = p;
+      g.fillStyle = DIGIT_COL[d];
+      const h = barH(d);
+      g.fillRect(200 + i * 100, 1060 - h - Math.round(Math.sin(t * 3 + i) * 12), 60, h);
+    });
+    g.globalAlpha = 1;
+  }
+}
+
+const TOKENS = ['37', '加', '48', '等于', '多少', '？'];
+const TOKEN_COL = ['#ff9f43', '#4d8bff', '#6bdc5a', '#b06bff', '#ffd93d', '#2ed1c4'];
+const BOX = { x: 140, y: 640, w: 800, h: 440, cell: 40 };
+
+function drawToken(t) {
+  const u = t - 20;
+  font(48);
+  const widths = TOKENS.map((s) => g.measureText(s).width + 32);
+  const total = widths.reduce((a, b) => a + b, 0) + 12 * (TOKENS.length - 1);
+  let x = W / 2 - total / 2;
+  const cols = BOX.w / BOX.cell, rows = BOX.h / BOX.cell;
+
+  text('上下文窗口（容量有限）', W / 2, BOX.y - 36, { size: 40, color: COL.dim, align: 'center' });
+  pixBox(BOX.x - 10, BOX.y - 10, BOX.w + 20, BOX.h + 20, '#0e1330', '#3a4690', 6);
+
+  // 窗口里不断堆积的 token
+  const fill = u < 5 ? 0 : Math.min(cols * rows, 6 + Math.floor(((u - 5) / 8) * 300));
+  for (let i = 0; i < fill; i++) {
+    const r = rows - 1 - Math.floor(i / cols), c = i % cols;
+    g.fillStyle = TOKEN_COL[Math.floor(hash(i) * 6)];
+    g.globalAlpha = 0.85;
+    g.fillRect(BOX.x + c * BOX.cell + 3, BOX.y + r * BOX.cell + 3, BOX.cell - 6, BOX.cell - 6);
+  }
+  g.globalAlpha = 1;
+
+  // 一句话被切成 token，然后掉进窗口
+  TOKENS.forEach((s, i) => {
+    const appear = 0.3 + i * 0.35;
+    if (u < appear) { x += widths[i] + 12; return; }
+    const fall = easeOut((u - 3 - i * 0.15) / 0.6);
+    const tx = BOX.x + i * BOX.cell + 3, ty = BOX.y + (rows - 1) * BOX.cell + 3;
+    const cx = x + (tx - x) * fall, cy = 410 + (ty - 410) * fall;
+    const cw = widths[i] + (BOX.cell - 6 - widths[i]) * fall, ch = 64 + (BOX.cell - 6 - 64) * fall;
+    if (u < 5 || fall < 1) {
+      g.globalAlpha = easeOut((u - appear) / 0.2);
+      g.fillStyle = TOKEN_COL[i];
+      g.fillRect(cx, cy, cw, ch);
+      if (fall < 0.3) text(s, cx + cw / 2, cy + ch / 2 + 2, { size: 48, color: COL.ink, align: 'center' });
+      g.globalAlpha = 1;
+    }
+    x += widths[i] + 12;
+  });
+  if (u > 2.2 && u < 3.4) text('一句话 = 6 个 token', W / 2, 525, { size: 40, color: COL.yellow, align: 'center' });
+
+  // 新规则印章
+  if (u > 9) {
+    const p = easeOut((u - 9) / 0.2);
+    const s = 1.6 - 0.6 * p;
+    g.save();
+    g.translate(W / 2, 820);
+    g.rotate(-0.05);
+    g.scale(s, s);
+    g.globalAlpha = p;
+    pixBox(-420, -110, 840, 220, '#2a0f18', COL.red, 8);
+    text('新规则', 0, -45, { size: 48, color: COL.red, align: 'center' });
+    text('每一轮，都要比上一轮更省字', 0, 35, { size: 48, color: '#ffffff', align: 'center' });
+    g.restore();
+    g.globalAlpha = 1;
+  }
+}
+
+const MAP_POINTS = [
+  ['加法', 300, 600], ['乘法', 520, 540], ['质数', 820, 600], ['三角形', 250, 820],
+  ['平方', 690, 800], ['开根号', 420, 960], ['分数', 780, 1010],
+];
+
+function drawMap(t) {
+  const u = t - 50;
+  pixBox(90, 400, 900, 700, COL.panel, '#3a4690', 6);
+  text('意义地图', W / 2, 450, { size: 48, color: COL.hud, align: 'center' });
+  text('同一个模型 = 同一张地图', W / 2, 500, { size: 32, color: COL.dim, align: 'center' });
+  const target = MAP_POINTS[4];
+  MAP_POINTS.forEach(([label, x, y], i) => {
+    const p = easeOut((u - 0.2 - i * 0.1) / 0.3);
+    g.globalAlpha = p;
+    const hot = label === '平方' && u > 2;
+    g.fillStyle = hot ? COL.yellow : '#4d5aa8';
+    g.fillRect(x - 12, y - 12, 24, 24);
+    text(label, x, y + 44, { size: 32, color: hot ? COL.yellow : COL.dim, align: 'center' });
+  });
+  g.globalAlpha = 1;
+  if (u > 2) {
+    const r = 30 + ((u * 40) % 40);
+    g.strokeStyle = COL.yellow;
+    g.globalAlpha = 1 - ((u * 40) % 40) / 40;
+    g.lineWidth = 4;
+    g.strokeRect(target[1] - r, target[2] - r, r * 2, r * 2);
+    g.globalAlpha = 1;
+  }
+  // 两边的同一个方块，都指向同一个点
+  if (u > 2.5) {
+    const from = { L: [254, SPRITE_Y - 80], R: [826, SPRITE_Y - 80] };
+    for (const side of ['L', 'R']) {
+      const [fx, fy] = from[side];
+      drawDigits([7, 7, '=', 4, 9], fx - 112, fy + 10, 5, null);
+      const p = easeOut((u - 3) / 1.5);
+      const steps = 24;
+      for (let i = 0; i < steps * p; i += 2) {
+        const k = i / steps;
+        g.fillStyle = COL[side];
+        g.fillRect(fx + (target[1] - fx) * k - 4, fy - 20 + (target[2] + 20 - fy) * k - 4, 8, 8);
+      }
+    }
+  }
+}
+
+function drawWarning(t) {
+  const a = 0.5 + 0.5 * Math.abs(Math.sin(t * 6));
+  g.globalAlpha = a;
+  pixBox(W / 2 - 300, CHAT_TOP - 10, 600, 70, '#3a0f18', COL.red, 6);
+  text('⚠ 上下文即将用尽', W / 2, CHAT_TOP + 25, { size: 48, color: COL.red, align: 'center' });
+  g.globalAlpha = 1;
+}
+
+function drawSessionCut(t) {
+  if (t < 67 || t > 69) return;
+  const a = t < 67.3 ? (t - 67) / 0.3 : t < 68.5 ? 1 : 1 - (t - 68.5) / 0.5;
+  g.fillStyle = `rgba(0,0,0,${clamp(a, 0, 1)})`;
+  g.fillRect(0, 0, W, H);
+  if (t > 67.3 && t < 68.6) {
+    text('—— 会话已结束 ——', W / 2, 860, { size: 64, color: COL.dim, align: 'center' });
+    text('新会话启动中…', W / 2, 960, { size: 40, color: COL.dim, align: 'center' });
+  }
+}
+
+function drawClaudeMd(t) {
+  if (t < T.CLAUDE_MD_T0 - 0.3) return;
+  const p = easeOut((t - T.CLAUDE_MD_T0 + 0.3) / 0.3);
+  g.globalAlpha = p;
+  const x = 90, y = 420, w = 900, h = 640;
+  pixBox(x, y, w, h, '#0d1117', '#8b949e', 6);
+  g.fillStyle = '#21262d';
+  g.fillRect(x + 6, y + 6, w - 12, 60);
+  ['#ff5f56', '#ffbd2e', '#27c93f'].forEach((c, i) => { g.fillStyle = c; g.fillRect(x + 30 + i * 36, y + 28, 18, 18); });
+  text('CLAUDE.md', x + w / 2, y + 38, { size: 32, color: '#c9d1d9', align: 'center' });
+  T.claudeMd.forEach((line, i) => {
+    if (t < T.CLAUDE_MD_T0 + i * T.CLAUDE_MD_STEP) return;
+    let cx = x + 40;
+    const cy = y + 120 + i * 72;
+    const color = i === 0 ? '#79c0ff' : i === T.claudeMd.length - 1 ? COL.yellow : '#c9d1d9';
+    const parts = line.split(/(\[[0-9=]\])/).filter(Boolean);
+    font(i === 0 ? 40 : 48);
+    for (const part of parts) {
+      const m = part.match(/^\[([0-9=])\]$/);
+      if (m) {
+        const d = m[1] === '=' ? '=' : Number(m[1]);
+        if (d === '=') {
+          g.fillStyle = '#c9d1d9';
+          g.fillRect(cx + 4, cy - 12, 26, 6);
+          g.fillRect(cx + 4, cy + 2, 26, 6);
+        } else {
+          const h = Math.round(barH(d) * 0.45);
+          g.fillStyle = DIGIT_COL[d];
+          g.fillRect(cx, cy + 22 - h, 34, h);
+        }
+        cx += 44;
+      } else {
+        text(part, cx, cy, { size: i === 0 ? 40 : 48, color });
+        cx += g.measureText(part).width;
+      }
+    }
+  });
+  g.globalAlpha = 1;
+}
+
+function drawEnd(t) {
+  const u = t - 76;
+  if (u < 3.2) {
+    const p = easeOut(u / 0.4);
+    const s = 1 + 0.03 * Math.sin(u * 5);
+    g.save();
+    g.translate(W / 2, 720);
+    g.scale(s * (1.5 - 0.5 * p), s * (1.5 - 0.5 * p));
+    g.globalAlpha = p;
+    text('下次见面', 0, 0, { size: 160, color: COL.yellow, align: 'center' });
+    g.restore();
+    g.globalAlpha = 1;
+    [1, 0, 0, 0].forEach((d, i) => {
+      if (u < i * 0.12) return;
+      g.fillStyle = DIGIT_COL[d];
+      const h = barH(d) * 1.5;
+      g.fillRect(330 + i * 110, 940 - h, 80, h);
+    });
+    return;
+  }
+  const p = easeOut((u - 3.2) / 0.35);
+  g.globalAlpha = p;
+  pixBox(70, 400, 940, 700, COL.panel, COL.yellow, 8);
+  text('真相', W / 2, 475, { size: 80, color: COL.yellow, align: 'center' });
+  text('AI 不会自己「觉醒」出新语言', W / 2, 580, { size: 48, color: '#ffffff', align: 'center' });
+  const bullets = [
+    '· 窗口快满时，系统会把旧对话压成摘要',
+    '· 越说越短，是因为规则这么要求',
+    '· 想跨会话记住，要写进 CLAUDE.md',
+  ];
+  bullets.forEach((b, i) => {
+    const q = easeOut((u - 3.6 - i * 0.4) / 0.3);
+    g.globalAlpha = p * q;
+    text(b, 130, 690 + i * 80, { size: 42, fam: HEI, color: COL.hud });
+  });
+  if (u > 6) {
+    const q = easeOut((u - 6) / 0.3);
+    g.globalAlpha = q;
+    const pulse = 1 + 0.04 * Math.sin(u * 6);
+    g.save();
+    g.translate(W / 2, 1000);
+    g.scale(pulse, pulse);
+    pixBox(-330, -50, 660, 100, COL.red, '#ffffff', 6);
+    text('关注我 · 一起学会用 AI', 0, 2, { size: 48, color: '#ffffff', align: 'center' });
+    g.restore();
+  }
+  g.globalAlpha = 1;
+}
+
+/* ---------- 字幕 & 琴键 ---------- */
+function drawSubtitle(t) {
+  const n = T.narration.find(([a, b]) => t >= a && t <= b);
+  if (!n) return;
+  font(56, HEI, 'bold');
+  const lines = wrap(n[2], 940);
+  const a = clamp(Math.min((t - n[0]) / 0.15, (n[1] - t) / 0.15), 0, 1);
+  g.globalAlpha = a;
+  const y0 = SUB_Y - ((lines.length - 1) * 70) / 2;
+  lines.forEach((l, i) => text(l, W / 2, y0 + i * 70, { size: 56, fam: HEI, weight: 'bold', align: 'center', stroke: 12, strokeColor: '#000' }));
+  g.globalAlpha = 1;
+}
+
+// 底部数字条：方块里出现哪个数字，就点亮哪一格
+function drawKeys(t) {
+  const active = new Set();
+  for (const e of NOTES) if (t >= e.t && t <= e.t + e.dur + 0.08) active.add(e.digit);
+  const kw = 100, x0 = 40, h = 180;
+  g.fillStyle = '#3a4690';
+  g.fillRect(40, KEYS_Y - 12, 1000, 12);
+  for (let d = 0; d <= 9; d++) {
+    const on = active.has(d);
+    g.fillStyle = on ? DIGIT_COL[d] : '#1a2048';
+    g.fillRect(x0 + d * kw + 4, KEYS_Y + (on ? 6 : 0), kw - 8, h);
+    g.fillStyle = on ? '#ffffff' : '#2a336b';
+    const bh = barH(d);
+    g.fillRect(x0 + d * kw + 30, KEYS_Y + 172 - bh + (on ? 6 : 0), 40, bh);
+    text(String(d), x0 + d * kw + kw / 2, KEYS_Y + 40 + (on ? 6 : 0), { size: 48, color: on ? COL.ink : COL.dim, align: 'center' });
+  }
+}
+
+/* ---------- 主渲染 ---------- */
+function renderAt(t) {
+  const scene = T.sceneAt(t);
+  g.imageSmoothingEnabled = false;
+  drawBg(t);
+  drawHUD(t);
+  drawChapter(t, scene);
+  switch (scene.id) {
+    case 'open': drawOpen(t); break;
+    case 'token': drawToken(t); break;
+    case 'map': drawMap(t); break;
+    case 'end': drawEnd(t); break;
+    default: drawChat(t, scene.id);
+  }
+  if (scene.id === 'tired' && T.interp(T.ctx, t) >= 95) drawWarning(t);
+  if (scene.id === 'new') drawClaudeMd(t);
+  drawChars(t, scene);
+  drawKeys(t);
+  drawSubtitle(t);
+  drawSessionCut(t);
+}
+window.renderAt = renderAt;
+
+window.ready = (async () => {
+  await document.fonts.load('48px Unifont', '两');
+  await document.fonts.load(`56px ${HEI}`, '两');
+})();
+
+// 直接打开网页时：实时播放（?t=秒 可定格某一帧）
+const params = new URLSearchParams(location.search);
+if (!params.has('render')) {
+  window.ready.then(() => {
+    if (params.has('t')) return renderAt(Number(params.get('t')));
+    const start = performance.now();
+    const loop = () => {
+      renderAt(((performance.now() - start) / 1000) % T.DURATION);
+      requestAnimationFrame(loop);
+    };
+    loop();
+  });
+}
+</script>
+</body>
+</html>
