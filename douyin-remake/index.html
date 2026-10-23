@@ -5,615 +5,1080 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>两个 AI 互出 1000 道数学题</title>
 <style>
-  html, body { margin: 0; background: #000; }
-  body { display: flex; justify-content: center; }
-  canvas { width: min(100vw, calc(100vh * 9 / 16)); height: auto; image-rendering: pixelated; }
+  html, body { margin: 0; background: #000; height: 100%; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { width: min(100vw, calc(100vh * 16 / 9)); height: auto; }
 </style>
 </head>
 <body>
-<canvas id="c" width="1080" height="1920"></canvas>
+<canvas id="c" width="1920" height="1080"></canvas>
 <script src="timeline.js"></script>
 <script>
 const T = window.TIMELINE;
 const C = document.getElementById('c');
 const g = C.getContext('2d');
 const W = T.W, H = T.H;
-const PX = 'Unifont';
 const HEI = '"WenQuanYi Zen Hei"';
+const PX = 'Unifont';
 
 const COL = {
-  bg: '#0b0e1f', grid: '#121733', hud: '#e8ecff', dim: '#7c86b8', panel: '#121838',
-  L: '#ff9f43', R: '#2ed1c4', ink: '#1a1a2e', yellow: '#ffd93d', red: '#ff4d4d', green: '#6bdc5a',
+  bg: '#1a1512', pane: '#1e1814', line: '#3b312a', text: '#e8dccb', dim: '#8a7a6a', faint: '#5a4d42',
+  card: '#241d18', cardLine: '#4a3d33', crit: '#e2855f', L: '#e2855f', R: '#5ec4b0', gold: '#e7b45d',
+  red: '#d9604f', green: '#8fc27a', ink: '#2a211b', paper: '#ebe3d4',
 };
-// 0–9 每个数字一种颜色
-const DIGIT_COL = ['#8b93c9', '#ff4d4d', '#ff9f43', '#ffd93d', '#6bdc5a', '#2ed1c4', '#4d8bff', '#b06bff', '#ff6bd6', '#ffffff'];
-const barH = (d) => 14 + d * 9;
-
-// 布局（纵向 9:16，重要内容避开抖音底部文案区）
-const CHAT_TOP = 380, CHAT_BOT = 1110;
-const SPRITE_Y = 1165, SCALE = 12;
-const SUB_Y = 1470;
-const KEYS_Y = 1640;
-
-const AUDIO = T.audioEvents();
-const NOTES = AUDIO.filter((e) => e.type === 'note');
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const easeOut = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
-const font = (size, fam = PX, weight = '') => (g.font = `${weight} ${size}px ${fam}`.trim());
+const ease = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
+const lerp = (a, b, k) => a + (b - a) * k;
+const fadeIn = (u, d = 0.4) => ease(u / d);
+const font = (size, fam = HEI, weight = '') => (g.font = `${weight} ${size}px ${fam}`.trim());
 
-function hash(i) {
-  let x = Math.sin(i * 127.1 + 311.7) * 43758.5453;
-  return x - Math.floor(x);
-}
-
-function text(str, x, y, { size = 48, fam = PX, color = COL.hud, align = 'left', base = 'middle', weight = '', stroke = 0, strokeColor = '#000' } = {}) {
+function text(str, x, y, { size = 28, fam = HEI, color = COL.text, align = 'left', base = 'middle', weight = '', alpha = 1, glow = 0 } = {}) {
   font(size, fam, weight);
   g.textAlign = align;
   g.textBaseline = base;
-  if (stroke) {
-    g.lineJoin = 'round';
-    g.lineWidth = stroke;
-    g.strokeStyle = strokeColor;
-    g.strokeText(str, x, y);
-  }
+  g.globalAlpha = alpha;
+  if (glow) { g.shadowColor = color; g.shadowBlur = glow; }
   g.fillStyle = color;
   g.fillText(str, x, y);
-}
-
-function wrap(str, maxW) {
-  const lines = [];
-  let cur = '';
-  // 英文单词（如 token、CLAUDE.md）不拆开
-  for (const unit of str.match(/[A-Za-z0-9.]+|./gu)) {
-    if (cur && g.measureText(cur + unit).width > maxW && !'，。！？、：；」）—…'.includes(unit)) {
-      lines.push(cur);
-      cur = unit.trimStart();
-    } else cur += unit;
-  }
-  if (cur) lines.push(cur);
-  return lines;
-}
-
-// 像素边框矩形
-function pixBox(x, y, w, h, fill, border, bw = 6) {
-  g.fillStyle = border;
-  g.fillRect(x + bw, y, w - 2 * bw, h);
-  g.fillRect(x, y + bw, w, h - 2 * bw);
-  g.fillStyle = fill;
-  g.fillRect(x + bw, y + bw, w - 2 * bw, h - 2 * bw);
-}
-
-/* ---------- 背景 ---------- */
-function drawBg(t) {
-  g.fillStyle = COL.bg;
-  g.fillRect(0, 0, W, H);
-  g.fillStyle = COL.grid;
-  for (let x = 0; x < W; x += 60) g.fillRect(x, 0, 2, H);
-  for (let y = 0; y < H; y += 60) g.fillRect(0, y, W, 2);
-  // 星点
-  for (let i = 0; i < 40; i++) {
-    const a = 0.3 + 0.7 * Math.abs(Math.sin(t * (0.5 + hash(i)) + i));
-    g.fillStyle = `rgba(232,236,255,${a * 0.35})`;
-    g.fillRect(Math.floor(hash(i + 7) * W / 6) * 6, Math.floor(hash(i + 99) * 1600 / 6) * 6, 6, 6);
-  }
-}
-
-/* ---------- 顶部 HUD ---------- */
-function drawHUD(t) {
-  text('情景演示动画 · 非真实实验录屏', W / 2, 34, { size: 32, color: COL.dim, align: 'center' });
-  pixBox(40, 64, 1000, 200, '#10153a', '#3a4690');
-  const round = Math.floor(T.interp(T.rounds, t));
-  const ctx = T.interp(T.ctx, t);
-  text('第', 80, 140, { size: 48, color: COL.dim });
-  text(String(round).padStart(4, '0'), 140, 140, { size: 96, color: COL.yellow });
-  text('题', 345, 140, { size: 48, color: COL.dim });
-  text('/ 1000 · 互相出题', 80, 222, { size: 32, color: COL.dim });
-
-  text('上下文窗口', 600, 108, { size: 32, color: COL.dim });
-  const segs = 20, filled = Math.round((ctx / 100) * segs);
-  const color = ctx < 60 ? COL.green : ctx < 85 ? COL.yellow : COL.red;
-  const blink = ctx >= 95 ? 0.45 + 0.55 * Math.abs(Math.sin(t * 7)) : 1;
-  for (let i = 0; i < segs; i++) {
-    g.fillStyle = i < filled ? color : '#232a55';
-    g.globalAlpha = i < filled ? blink : 1;
-    g.fillRect(600 + i * 20, 136, 16, 48);
-  }
-  g.globalAlpha = 1;
-  text(`${Math.floor(ctx)}%`, 1000, 222, { size: 48, color, align: 'right' });
-}
-
-function drawChapter(t, scene) {
-  if (!scene.chapter) return;
-  const p = easeOut((t - scene.t0) / 0.35);
-  font(40);
-  const w = g.measureText(scene.chapter).width + 64;
-  g.globalAlpha = p;
-  pixBox(W / 2 - w / 2, 290 - (1 - p) * 30, w, 64, '#1d2550', COL.yellow, 4);
-  text(scene.chapter, W / 2, 323 - (1 - p) * 30, { size: 40, color: COL.yellow, align: 'center' });
+  g.shadowBlur = 0;
   g.globalAlpha = 1;
 }
 
-/* ---------- 像素角色 ---------- */
-const SPRITE = {
-  L: [
-    '......a.......',
-    '.....aaa......',
-    '......a.......',
-    '......a.......',
-    '......a.......',
-    '...bbbbbbbb...',
-    '..bbbbbbbbbb..',
-    '.bbwwbbbbwwbb.',
-    '.bbwdbbbbwdbb.',
-    '.bbbbbbbbbbbb.',
-    '.bbbbddddbbbb.',
-    '..bbbbbbbbbb..',
-    '...bbbbbbbb...',
-    '...bb....bb...',
-  ],
-  R: [
-    '..............',
-    '....aaaaaa....',
-    '...a......a...',
-    '..a.bbbbbb.a..',
-    '..abbbbbbbba..',
-    '.aabbbbbbbbaa.',
-    '.aabwwbbwwbaa.',
-    '.aabwdbbwdbaa.',
-    '..bbbbbbbbbb..',
-    '..bbbbddbbbb..',
-    '..bbbbbbbbbb..',
-    '...bbbbbbbb...',
-    '...bb....bb...',
-    '..............',
-  ],
+function rrect(x, y, w, h, r, fill, stroke, lw = 2) {
+  g.beginPath();
+  g.roundRect(x, y, w, h, r);
+  if (fill) { g.fillStyle = fill; g.fill(); }
+  if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.stroke(); }
+}
+
+function typedUnits(key) {
+  const d = T.typed[key];
+  if (!d._u) d._u = T.units(d.text, d.t);
+  return d._u;
+}
+
+/* ---------- 像素符号 ---------- */
+const GLYPHS = {};
+const HAND = {
+  0: ['...#...', '..###..', '.#.#.#.', '###.###', '.#.#.#.', '..###..', '...#...'],
+  1: ['.......', '#######', '#.....#', '.......', '#######', '#.....#', '.......'],
 };
-const EYE_ROWS = { L: [7, 8], R: [6, 7] };
-const ACCENT = { L: COL.yellow, R: '#e8ecff' };
+function glyphBits(id) {
+  if (GLYPHS[id]) return GLYPHS[id];
+  let rows;
+  if (HAND[id]) rows = HAND[id].map((r) => [...r].map((c) => c === '#'));
+  else {
+    const r = T.rng(id * 7919 + 13);
+    rows = [];
+    for (let y = 0; y < 7; y++) {
+      const half = [r() < 0.5, r() < 0.55, r() < 0.5, r() < 0.6];
+      if (y === 0 || y === 6) half[0] = false;
+      rows.push([half[0], half[1], half[2], half[3], half[2], half[1], half[0]]);
+    }
+  }
+  return (GLYPHS[id] = rows);
+}
+function drawGlyph(id, x, y, px, color, age = 9) {
+  const bits = glyphBits(id);
+  g.fillStyle = age < 0.08 ? '#ffffff' : color;
+  for (let r = 0; r < 7; r++) for (let c = 0; c < 7; c++) if (bits[r][c]) g.fillRect(Math.round(x + c * px), Math.round(y + r * px), px - (px > 3 ? 1 : 0), px - (px > 3 ? 1 : 0));
+}
 
-function drawSprite(side, x, y, { blink = false, tired = false } = {}) {
-  const rows = SPRITE[side];
-  rows.forEach((row, r) => {
+/* ---------- 像素小怪物 ---------- */
+const CRIT = [
+  '..bbbbbbbbbbbb..',
+  '..bbbbbbbbbbbb..',
+  '..bbebbbbbbebb..',
+  'aabbebbbbbbebbaa',
+  'aabbbbbbbbbbbbaa',
+  '..bbbbbbbbbbbb..',
+  '..bbbbbbbbbbbb..',
+  '...l.l....l.l...',
+  '...l.l....l.l...',
+];
+function mix(a, b, k) {
+  const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+  const ch = (s) => Math.round(lerp((pa >> s) & 255, (pb >> s) & 255, k));
+  return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+}
+// mood: normal | happy | blink | blush
+function drawCrit(cx, base, s, t, { talk = false, mood = 'normal', grey = 0, alpha = 1, phase = 0, face = 0 } = {}) {
+  const body = grey ? mix(COL.crit, '#c9c0b6', grey) : COL.crit;
+  const dark = '#2a1d17';
+  const w = 16 * s, h = 9 * s;
+  const hop = talk ? Math.round(Math.abs(Math.sin(t * 14 + phase)) * s * 0.6) : Math.round(Math.sin(t * 2 + phase) * s * 0.15);
+  const x0 = Math.round(cx - w / 2), y0 = Math.round(base - h - hop);
+  const blink = mood === 'blink' || ((t + phase) % 3.7) < 0.12;
+  const armUp = talk && Math.sin(t * 14 + phase) > 0;
+  g.globalAlpha = alpha;
+  // 影子
+  g.fillStyle = 'rgba(0,0,0,0.35)';
+  g.fillRect(x0 + 2 * s, base + s * 0.3, w - 4 * s, s * 0.6);
+  CRIT.forEach((row, r) => {
     [...row].forEach((ch, c) => {
       if (ch === '.') return;
-      let col = ch === 'b' ? COL[side] : ch === 'a' ? ACCENT[side] : ch === 'w' ? '#ffffff' : COL.ink;
-      if (EYE_ROWS[side].includes(r) && (ch === 'w' || ch === 'd')) {
-        if (blink) col = COL[side];
-        if (tired) col = r === EYE_ROWS[side][1] ? COL.ink : COL[side];
+      let col = body, ry = r;
+      if (ch === 'e') {
+        col = blink || mood === 'happy' ? body : dark;
+      }
+      if (ch === 'a' && armUp) ry = r - 1;
+      if (ch === 'l') {
+        const step = talk ? 0 : Math.floor((t * 4 + phase + (c > 7 ? 1 : 0)) % 2);
+        g.fillStyle = body;
+        g.fillRect(x0 + c * s, y0 + r * s + hop, s, s - (r === 8 ? step : 0));
+        return;
       }
       g.fillStyle = col;
-      g.fillRect(x + c * SCALE, y + r * SCALE, SCALE, SCALE);
+      g.fillRect(x0 + c * s + face * (ch === 'e' ? s * 0.5 : 0), y0 + ry * s, s, s);
     });
   });
+  if (blink && mood !== 'happy') {
+    g.fillStyle = dark;
+    g.fillRect(x0 + 4 * s, y0 + 3 * s + s * 0.4, s, s * 0.3);
+    g.fillRect(x0 + 11 * s, y0 + 3 * s + s * 0.4, s, s * 0.3);
+  }
+  if (mood === 'happy' || mood === 'blush') {
+    g.fillStyle = dark;
+    for (const ex of [4, 11]) {
+      g.fillRect(x0 + (ex - 1) * s, y0 + 3 * s, s, s * 0.5);
+      g.fillRect(x0 + ex * s, y0 + 2.5 * s, s, s * 0.5);
+      g.fillRect(x0 + (ex + 1) * s, y0 + 3 * s, s, s * 0.5);
+    }
+  }
+  if (mood === 'blush') {
+    g.fillStyle = '#f2a0a0';
+    g.fillRect(x0 + 2 * s, y0 + 4 * s, s * 1.5, s * 0.6);
+    g.fillRect(x0 + 12.5 * s, y0 + 4 * s, s * 1.5, s * 0.6);
+  }
+  g.globalAlpha = 1;
 }
 
-function speakingSide(t) {
-  let side = null;
-  for (const m of T.messages) {
-    if (m.t <= t && t <= m.t + T.msgDuration(m) + 0.2) side = m.side;
+/* ---------- 富文本（文字 + 像素符号） ---------- */
+const LAYOUT = new Map();
+function layoutRich(key, units, maxW, size) {
+  const k = key + '|' + maxW + '|' + size;
+  if (LAYOUT.has(k)) return LAYOUT.get(k);
+  font(size);
+  const gp = Math.max(3, Math.round(size / 7));
+  const gw = gp * 7 + gp * 2;
+  let x = 0, line = 0;
+  const items = [];
+  for (const u of units) {
+    const w = u.g != null ? gw : g.measureText(u.ch).width;
+    if (x + w > maxW && x > 0) { line++; x = 0; }
+    items.push({ u, x, line, w });
+    x += w;
   }
+  const L = { items, lines: line + 1, gp, lastT: units.length ? units[units.length - 1].t : 0, width: line ? maxW : x };
+  LAYOUT.set(k, L);
+  return L;
+}
+function drawRich(L, x0, y0, lh, size, t, { color = COL.text, glyph = COL.text, align = 'left', cursor = true, skip = null, skipAlpha = 1, strikeP = 0 } = {}) {
+  font(size);
+  g.textAlign = 'left';
+  g.textBaseline = 'middle';
+  const ox = align === 'center' ? -L.width / 2 : 0;
+  let last = null;
+  let sx0 = null, sx1 = null;
+  L.items.forEach((it, i) => {
+    if (it.u.t > t) return;
+    const x = x0 + ox + it.x, y = y0 + it.line * lh;
+    let a = 1;
+    if (skip && i >= skip[0] && i < skip[1]) {
+      a = skipAlpha;
+      if (sx0 == null) sx0 = x;
+      sx1 = x + it.w;
+    }
+    g.globalAlpha = a;
+    if (it.u.g != null) drawGlyph(it.u.g, x + L.gp, y - 3.5 * L.gp, L.gp, glyph, t - it.u.t);
+    else { g.fillStyle = color; g.fillText(it.u.ch, x, y); }
+    last = { x: x + it.w, y };
+  });
+  g.globalAlpha = 1;
+  if (strikeP > 0 && sx0 != null) {
+    g.fillStyle = COL.red;
+    g.fillRect(sx0, y0 - 2, (sx1 - sx0) * strikeP, 4);
+  }
+  if (cursor && last && t < L.lastT + 0.8 && Math.floor(t * 3) % 2 === 0) {
+    g.fillStyle = COL.R;
+    g.fillRect(last.x + 4, last.y - size * 0.45, size * 0.45, size * 0.9);
+  }
+  return last;
+}
+
+/* ---------- 背景、HUD、字幕 ---------- */
+function drawBg() {
+  g.fillStyle = COL.bg;
+  g.fillRect(0, 0, W, H);
+}
+function vignette() {
+  const gr = g.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, H * 1.0);
+  gr.addColorStop(0, 'rgba(0,0,0,0)');
+  gr.addColorStop(1, 'rgba(0,0,0,0.55)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, W, H);
+}
+function drawChrome(title = 'claude — 千题数学实验') {
+  ['#4a3d33', '#4a3d33', '#4a3d33'].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.arc(28 + i * 22, 20, 6, 0, 7); g.fill(); });
+  text(title, W / 2, 20, { size: 18, color: COL.faint, align: 'center' });
+}
+function drawHUD(t, { session = '' } = {}) {
+  const round = Math.floor(T.interp(T.rounds, t));
+  const ctx = T.interp(T.ctx, t);
+  g.fillStyle = COL.faint;
+  g.fillRect(40, 52, 14, 14);
+  text(String(round).padStart(4, '0'), 64, 60, { size: 32, fam: PX, color: COL.text });
+  text(`/ 1000 题${session}`, 136, 62, { size: 18, color: COL.dim });
+  text('●● ' + T.NAMES.L + ' · ' + T.NAMES.R, 40, 86, { size: 16, color: COL.faint });
+
+  const n = Math.floor(T.interp(T.phraseCount, t));
+  if (n > 0 && !session) {
+    const label = `“${T.PHRASE}”  ×${n}`;
+    font(18);
+    const w = g.measureText(label).width + 36;
+    rrect(W / 2 - w / 2, 46, w, 30, 15, '#2a221c', COL.cardLine, 1.5);
+    text(label, W / 2, 62, { size: 18, color: COL.text, align: 'center' });
+  }
+
+  text('上下文', 1440, 60, { size: 18, color: COL.dim });
+  const segs = 28, filled = Math.round((ctx / 100) * segs);
+  const color = ctx < 50 ? COL.green : ctx < 80 ? COL.gold : COL.red;
+  for (let i = 0; i < segs; i++) {
+    g.fillStyle = i < filled ? color : '#2e2620';
+    g.fillRect(1506 + i * 11, 50, 8, 20);
+  }
+  text(`${ctx < 10 ? ctx.toFixed(1) : Math.floor(ctx)}%`, 1880, 60, { size: 18, color: ctx >= 80 ? COL.red : COL.dim, align: 'right' });
+}
+function drawSub(t) {
+  const s = T.subs.find(([a, b]) => t >= a && t <= b);
+  if (!s) return;
+  const a = clamp(Math.min((t - s[0]) / 0.2, (s[1] - t) / 0.2), 0, 1);
+  const parts = s[2].split('**');
+  font(38);
+  const total = parts.reduce((w, p) => w + g.measureText(p).width, 0);
+  let x = W / 2 - total / 2;
+  g.textAlign = 'left';
+  g.textBaseline = 'middle';
+  g.globalAlpha = a;
+  g.shadowColor = 'rgba(0,0,0,0.9)';
+  g.shadowBlur = 10;
+  parts.forEach((p, i) => {
+    g.fillStyle = i % 2 ? COL.gold : COL.text;
+    g.fillText(p, x, 1018);
+    x += g.measureText(p).width;
+  });
+  g.shadowBlur = 0;
+  g.globalAlpha = 1;
+}
+
+/* ---------- 双窗格对话 ---------- */
+const PANE = { L: { x: 40, y: 104, w: 908, h: 846 }, R: { x: 972, y: 104, w: 908, h: 846 } };
+const MSG_TOP = 170, MSG_BOT = 700, MSG_SIZE = 26, MSG_LH = 40;
+
+function msgLayout(m) {
+  if (!m._u) m._u = T.units(m.text, m.t, m.slow);
+  return layoutRich('m' + m.t + m.side, m._u, PANE.L.w - 110, MSG_SIZE);
+}
+function msgEnd(m) { return msgLayout(m).lastT; }
+function typingSide(t, sess) {
+  let side = null;
+  for (const m of T.messages) if (m.sess === sess && m.t <= t && t <= msgEnd(m) + 0.3) side = m.side;
   return side;
 }
-
-function drawChars(t, scene) {
-  const sp = speakingSide(t);
-  const tired = scene.id === 'tired' && t > 60.5;
-  const pos = { L: 170, R: W - 170 - 14 * SCALE };
-  for (const side of ['L', 'R']) {
-    const phase = side === 'L' ? 0 : 1.3;
-    let dy = Math.round(Math.sin(t * 2 + phase) * 4);
-    if (sp === side) dy = -Math.round(Math.abs(Math.sin(t * 16)) * 10);
-    if (tired) dy = 10;
-    const blink = ((t + phase) % 3.1) < 0.12;
-    drawSprite(side, pos[side], SPRITE_Y + dy, { blink, tired });
-    text(side === 'L' ? '小加' : '小减', pos[side] + 7 * SCALE, SPRITE_Y + 14 * SCALE + 30, { size: 32, color: COL[side], align: 'center' });
+function strikeRange(m) {
+  if (!m._sr) {
+    const i = m.text.indexOf(m.strike);
+    m._sr = [i, i + [...m.strike].length];
   }
-  // 新会话里的问号
-  if (scene.id === 'new' && t > 71.4) {
-    const p = easeOut((t - 71.4) / 0.3);
-    text('?', pos.R + 7 * SCALE + 70, SPRITE_Y - 20 - p * 20, { size: 96, color: COL.yellow, align: 'center' });
-  }
-  if (tired) {
-    text('z', pos.L + 150, SPRITE_Y - 10 - ((t * 30) % 40), { size: 48, color: COL.dim });
-    text('z', pos.R + 150, SPRITE_Y - 30 - ((t * 30 + 20) % 40), { size: 48, color: COL.dim });
-  }
-  // 地面
-  g.fillStyle = '#232a55';
-  g.fillRect(40, SPRITE_Y + 14 * SCALE + 4, 1000, 6);
+  return m._sr;
 }
 
-/* ---------- 对话气泡 ---------- */
-const BUBBLE_FILL = { L: '#ffe8cc', R: '#cff7f2' };
-const GAP = 22;
+function drawPane(side, t, { sess = 1, active = false, grey = 0, critMood = 'normal' } = {}) {
+  const p = PANE[side];
+  rrect(p.x, p.y, p.w, p.h, 14, COL.pane, active ? COL[side] : COL.line, active ? 2.5 : 2);
+  g.fillStyle = COL[side];
+  g.beginPath(); g.arc(p.x + 28, p.y + 30, 5, 0, 7); g.fill();
+  text(T.NAMES[side], p.x + 42, p.y + 30, { size: 20, color: COL.text });
+  text('claude', p.x + 42 + 46, p.y + 31, { size: 15, color: COL.faint });
 
-function measure(m) {
-  if (m.glyphs) {
-    const w = 60 + m.glyphs.length * 46;
-    return { w: Math.max(w, 180), h: 170 };
-  }
-  font(48);
-  const lines = wrap(m.text, 720);
-  const w = Math.max(...lines.map((l) => g.measureText(l).width)) + 56;
-  return { w, h: lines.length * 58 + 42, lines };
-}
-
-// 一串数字方块：高度 = 数值，'=' 是等号
-function drawDigits(digits, x, base, shown, freshAt) {
-  digits.forEach((d, i) => {
-    const cx = x + i * 46;
-    if (i >= shown) return;
-    const fresh = freshAt != null && freshAt(i);
-    if (d === '=') {
-      g.fillStyle = fresh ? '#ffffff' : COL.ink;
-      g.fillRect(cx + 4, base - 50, 26, 7);
-      g.fillRect(cx + 4, base - 34, 26, 7);
-      return;
-    }
-    const h = barH(d);
-    g.fillStyle = fresh ? '#ffffff' : DIGIT_COL[d];
-    g.fillRect(cx, base - h, 34, h);
-    g.fillStyle = 'rgba(26,26,46,0.55)';
-    g.fillRect(cx, base - 5, 34, 5);
+  const list = T.messages.filter((m) => m.side === side && m.sess === sess && m.t <= t);
+  const blocks = list.map((m) => {
+    const L = msgLayout(m);
+    let lines = L.lines;
+    return { m, L, h: lines * MSG_LH + 18 };
   });
-}
-
-function drawBubble(it, y, t, alpha) {
-  const { m, w, h } = it;
-  const x = m.side === 'L' ? 60 : W - 60 - w;
-  g.globalAlpha = alpha;
-  pixBox(x, y, w, h, BUBBLE_FILL[m.side], COL[m.side], 6);
-  // 小尾巴
-  g.fillStyle = COL[m.side];
-  const tx = m.side === 'L' ? x + 40 : x + w - 52;
-  g.fillRect(tx, y + h, 12, 12);
-  g.fillRect(m.side === 'L' ? tx - 12 : tx + 12, y + h + 12, 12, 12);
-
-  if (m.glyphs) {
-    const base = y + 140;
-    g.fillStyle = 'rgba(26,26,46,0.25)';
-    g.fillRect(x + 18, base, w - 36, 3);
-    const shown = Math.floor((t - m.t) / T.GLYPH_STEP) + 1;
-    drawDigits(m.glyphs, x + 32, base, shown, (i) => t - m.t - i * T.GLYPH_STEP < 0.08);
-  } else {
-    const n = Math.floor((t - m.t) * T.CPS) + 1;
-    let left = n;
-    it.lines.forEach((line, i) => {
-      const chars = [...line];
-      const part = chars.slice(0, clamp(left, 0, chars.length)).join('');
-      left -= chars.length;
-      text(part, x + 28, y + 21 + 29 + i * 58, { size: 48, color: COL.ink });
-    });
-  }
-  g.globalAlpha = 1;
-}
-
-function drawChat(t, sceneId) {
-  const vis = T.messages.filter((m) => m.scene === sceneId && m.t <= t);
-  if (!vis.length) return;
-  const items = vis.map((m) => ({ m, ...measure(m) }));
-  const last = items[items.length - 1];
-  const p = easeOut((t - last.m.t) / 0.18);
-  let total = items.reduce((s, it) => s + it.h + GAP + 12, 0) - GAP - 12;
-  total -= (1 - p) * (last.h + GAP + 12);
-  let y = Math.min(CHAT_TOP, CHAT_BOT - total);
+  const last = blocks[blocks.length - 1];
+  let total = blocks.reduce((s, b) => s + b.h, 0);
+  if (last) total -= (1 - ease((t - last.m.t) / 0.25)) * last.h;
+  let y = p.y + MSG_TOP - Math.max(0, total - (MSG_BOT - MSG_TOP)) - p.y + p.y;
   g.save();
   g.beginPath();
-  g.rect(0, CHAT_TOP - 6, W, CHAT_BOT - CHAT_TOP + 30);
+  g.rect(p.x + 4, p.y + 60, p.w - 8, MSG_BOT - 60 + 20);
   g.clip();
-  for (const it of items) {
-    drawBubble(it, Math.round(y), t, it === last ? p : 1);
-    y += it.h + GAP + 12;
-  }
-  g.restore();
-}
-
-/* ---------- 各场景的特写画面 ---------- */
-function drawOpen(t) {
-  const lines = [
-    ['两个 AI 互相出', 0.4, COL.hud, 80],
-    ['1000 道数学题', 1.0, COL.hud, 96],
-    ['会发生什么？', 1.8, COL.yellow, 80],
-  ];
-  lines.forEach(([s, t0, color, size], i) => {
-    if (t < t0) return;
-    const p = easeOut((t - t0) / 0.25);
-    const scale = 1.4 - 0.4 * p;
-    g.save();
-    g.translate(W / 2, 560 + i * 150);
-    g.scale(scale, scale);
-    g.globalAlpha = p;
-    text(s, 0, 0, { size, color, align: 'center' });
-    g.restore();
-  });
-  g.globalAlpha = 1;
-  // 方块装饰
-  if (t > 2.5) {
-    [1, 3, 5, 7, 9, 6, 2].forEach((d, i) => {
-      const p = easeOut((t - 2.5 - i * 0.12) / 0.3);
-      g.globalAlpha = p;
-      g.fillStyle = DIGIT_COL[d];
-      const h = barH(d);
-      g.fillRect(200 + i * 100, 1060 - h - Math.round(Math.sin(t * 3 + i) * 12), 60, h);
-    });
+  blocks.forEach((b) => {
+    const isLast = b === last;
+    const alpha = isLast ? 1 : 0.62;
+    g.globalAlpha = alpha;
+    g.fillStyle = COL[side];
+    g.fillRect(p.x + 40, y + 14 - 3, 6, 6);
+    let skip = null, skipAlpha = 1, strikeP = 0;
+    if (b.m.strike && t >= b.m.at) {
+      skip = strikeRange(b.m);
+      strikeP = ease((t - b.m.at) / 0.4);
+      skipAlpha = 1 - clamp((t - b.m.at - 0.5) / 0.5, 0, 1) * 0.85;
+    }
     g.globalAlpha = 1;
+    const prevAlpha = alpha;
+    g.save();
+    g.globalAlpha = prevAlpha;
+    drawRichAlpha(b.L, p.x + 62, y + 14, t, prevAlpha, side, isLast, skip, skipAlpha, strikeP);
+    g.restore();
+    y += b.h;
+  });
+  g.restore();
+  g.globalAlpha = 1;
+  // 顶部渐隐
+  const gr = g.createLinearGradient(0, p.y + 60, 0, p.y + 120);
+  gr.addColorStop(0, COL.pane);
+  gr.addColorStop(1, 'rgba(30,24,20,0)');
+  g.fillStyle = gr;
+  g.fillRect(p.x + 4, p.y + 56, p.w - 8, 64);
+
+  drawCrit(p.x + p.w / 2, p.y + p.h - 70, 11, t, { talk: active, grey, mood: critMood, phase: side === 'L' ? 0 : 1.7 });
+}
+function drawRichAlpha(L, x, y, t, alpha, side, isLast, skip, skipAlpha, strikeP) {
+  // drawRich 内部会重置透明度，这里给非最新消息整体压暗
+  if (alpha < 1) {
+    g.save();
+    drawRich(L, x, y, MSG_LH, MSG_SIZE, t, { color: '#9c8d7d', glyph: mix(COL[side], '#5a4d42', 0.45), cursor: false, skip, skipAlpha, strikeP });
+    g.restore();
+  } else {
+    drawRich(L, x, y, MSG_LH, MSG_SIZE, t, { color: COL.text, glyph: COL[side], cursor: isLast, skip, skipAlpha, strikeP });
   }
 }
 
-const TOKENS = ['37', '加', '48', '等于', '多少', '？'];
-const TOKEN_COL = ['#ff9f43', '#4d8bff', '#6bdc5a', '#b06bff', '#ffd93d', '#2ed1c4'];
-const BOX = { x: 140, y: 640, w: 800, h: 440, cell: 40 };
+function drawPanes(t, opts = {}) {
+  const sess = opts.sess || 1;
+  const ts = typingSide(t, sess);
+  for (const side of ['L', 'R']) drawPane(side, t, { sess, active: ts === side, grey: opts.grey || 0, critMood: opts.mood || 'normal' });
+}
 
-function drawToken(t) {
-  const u = t - 20;
-  font(48);
-  const widths = TOKENS.map((s) => g.measureText(s).width + 32);
-  const total = widths.reduce((a, b) => a + b, 0) + 12 * (TOKENS.length - 1);
-  let x = W / 2 - total / 2;
-  const cols = BOX.w / BOX.cell, rows = BOX.h / BOX.cell;
-
-  text('上下文窗口（容量有限）', W / 2, BOX.y - 36, { size: 40, color: COL.dim, align: 'center' });
-  pixBox(BOX.x - 10, BOX.y - 10, BOX.w + 20, BOX.h + 20, '#0e1330', '#3a4690', 6);
-
-  // 窗口里不断堆积的 token
-  const fill = u < 5 ? 0 : Math.min(cols * rows, 6 + Math.floor(((u - 5) / 8) * 300));
-  for (let i = 0; i < fill; i++) {
-    const r = rows - 1 - Math.floor(i / cols), c = i % cols;
-    g.fillStyle = TOKEN_COL[Math.floor(hash(i) * 6)];
-    g.globalAlpha = 0.85;
-    g.fillRect(BOX.x + c * BOX.cell + 3, BOX.y + r * BOX.cell + 3, BOX.cell - 6, BOX.cell - 6);
+/* ---------- 漂浮的像素符号 ---------- */
+const FLOAT = (() => {
+  const r = T.rng(42);
+  return Array.from({ length: 260 }, (_, i) => ({
+    x: r() * W, y: 110 + r() * 760, id: 2 + Math.floor(r() * 60), px: 3 + Math.floor(r() * 4),
+    vx: (r() - 0.5) * 30, vy: (r() - 0.5) * 20, side: r() < 0.5 ? 'L' : 'R', born: r(), ph: r() * 6,
+  }));
+})();
+function drawFloat(t, count, { alpha = 1, burst = 0, cx = W / 2, cy = 520, spin = 0 } = {}) {
+  for (let i = 0; i < Math.min(count, FLOAT.length); i++) {
+    const f = FLOAT[i];
+    let x = f.x + Math.sin(t * 0.7 + f.ph) * 24 + f.vx * Math.sin(t * 0.2 + f.ph);
+    let y = f.y + Math.cos(t * 0.6 + f.ph) * 16;
+    if (spin) {
+      const dx = x - cx, dy = y - cy;
+      const a = spin * 0.15;
+      x = cx + dx * Math.cos(a) - dy * Math.sin(a);
+      y = cy + dx * Math.sin(a) + dy * Math.cos(a);
+    }
+    if (burst) {
+      const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy) + 1;
+      x += (dx / d) * burst * (600 + f.born * 900);
+      y += (dy / d) * burst * (600 + f.born * 900);
+    }
+    g.globalAlpha = alpha * (0.5 + 0.5 * Math.abs(Math.sin(t * 1.3 + f.ph)));
+    drawGlyph(f.id, x, y, f.px, f.side === 'L' ? '#e8b49a' : '#7fd3c2');
   }
   g.globalAlpha = 1;
+}
 
-  // 一句话被切成 token，然后掉进窗口
-  TOKENS.forEach((s, i) => {
-    const appear = 0.3 + i * 0.35;
-    if (u < appear) { x += widths[i] + 12; return; }
-    const fall = easeOut((u - 3 - i * 0.15) / 0.6);
-    const tx = BOX.x + i * BOX.cell + 3, ty = BOX.y + (rows - 1) * BOX.cell + 3;
-    const cx = x + (tx - x) * fall, cy = 410 + (ty - 410) * fall;
-    const cw = widths[i] + (BOX.cell - 6 - widths[i]) * fall, ch = 64 + (BOX.cell - 6 - 64) * fall;
-    if (u < 5 || fall < 1) {
-      g.globalAlpha = easeOut((u - appear) / 0.2);
-      g.fillStyle = TOKEN_COL[i];
-      g.fillRect(cx, cy, cw, ch);
-      if (fall < 0.3) text(s, cx + cw / 2, cy + ch / 2 + 2, { size: 48, color: COL.ink, align: 'center' });
+function drawTerminal(key, t, y = 900, x = 60, w = 1800) {
+  const d = T.typed[key];
+  if (t < d.t - 0.3) return;
+  rrect(x, y - 28, w, 56, 10, 'rgba(20,16,13,0.92)', COL.line, 1.5);
+  const L = layoutRich('ty' + key, typedUnits(key), w - 60, 26);
+  drawRich(L, x + 24, y, 40, 26, t, { color: COL.dim, cursor: true });
+}
+
+function glitch(amount) {
+  if (amount <= 0) return;
+  const r = T.rng(Math.floor(amount * 1000) + 7);
+  for (let i = 0; i < 10; i++) {
+    const y = Math.floor(r() * H), h = 8 + Math.floor(r() * 50);
+    const dx = Math.round((r() - 0.5) * 120 * amount);
+    g.drawImage(C, 0, y, W, h, dx, y, W, h);
+  }
+}
+
+/* ---------- 原理卡片 ---------- */
+const CARD = { x: 330, y: 150, w: 1260, h: 720 };
+function drawCardFrame(u, dur, num, title) {
+  const a = Math.min(fadeIn(u, 0.35), clamp((dur - u) / 0.35, 0, 1));
+  g.fillStyle = `rgba(14,11,9,${0.62 * a})`;
+  g.fillRect(0, 96, W, 870);
+  g.globalAlpha = a;
+  const dy = (1 - a) * 20;
+  rrect(CARD.x, CARD.y + dy, CARD.w, CARD.h, 16, COL.card, COL.cardLine, 2);
+  rrect(CARD.x + 40, CARD.y + 38 + dy, 96, 36, 18, '#8a4a33', null);
+  text(`原理 ${num}`, CARD.x + 88, CARD.y + 57 + dy, { size: 20, color: '#ffd9c7', align: 'center' });
+  text(title, CARD.x + 160, CARD.y + 57 + dy, { size: 30, color: COL.text, weight: 'bold' });
+  g.globalAlpha = 1;
+  return a;
+}
+function chip(str, x, y, { color = '#3a3029', textColor = COL.text, size = 28, alpha = 1, border = null } = {}) {
+  font(size);
+  const w = g.measureText(str).width + 20;
+  g.globalAlpha = alpha;
+  rrect(x, y - size * 0.75, w, size * 1.5, 6, color, border, 2);
+  text(str, x + 10, y + 1, { size, color: textColor, alpha });
+  g.globalAlpha = 1;
+  return w;
+}
+const PHRASE_TOK = ['让我们', '一步', '一步', '来', '思考'];
+
+function card1(t) {
+  const u = t - 30;
+  const a = drawCardFrame(u, 19, 1, '大模型在“猜下一个词”');
+  g.globalAlpha = a;
+  const x = CARD.x + 60;
+  if (u > 0.5) {
+    g.fillStyle = COL.L; g.fillRect(x, 286, 8, 8);
+    text(T.NAMES.L, x + 22, 290, { size: 24, color: COL.L });
+    text('请问，7是质数吗？', x + 90, 290, { size: 28, color: COL.text });
+  }
+  if (u > 1) {
+    g.fillStyle = COL.R; g.fillRect(x, 356, 8, 8);
+    text(T.NAMES.R, x + 22, 360, { size: 24, color: COL.R });
+    let cx = x + 90;
+    PHRASE_TOK.forEach((tok, i) => {
+      const at = 4 + i * 1.0;
+      if (u < at) return;
+      cx += chip(tok, cx, 360, { color: '#2f3b37', border: COL.R, alpha: fadeIn(u - at, 0.2) }) + 8;
+    });
+    if (Math.floor(u * 3) % 2 === 0) { g.fillStyle = COL.R; g.fillRect(cx + 4, 345, 12, 30); }
+  }
+  if (u > 7.5) {
+    const rows = [['候选 A', T.PHRASE + '……', 7.4], ['候选 B', '是。', 1.1], ['候选 C', '我不确定。', 0.6]];
+    rows.forEach(([lab, str, v], i) => {
+      const y = 470 + i * 90, ra = fadeIn(u - 7.5 - i * 0.3, 0.3);
+      g.globalAlpha = a * ra;
+      const hot = i === 0 && u > 15;
+      rrect(x - 10, y - 34, 1140, 68, 10, hot ? '#3a2f22' : '#2a221c', hot ? COL.gold : null, 2);
+      text(lab, x + 10, y, { size: 22, color: COL.dim, alpha: a * ra });
+      text(str, x + 120, y, { size: 28, color: COL.text, alpha: a * ra });
+      text('人类打分', x + 700, y, { size: 18, color: COL.faint, alpha: a * ra });
+      const bw = 300 * (v / 8) * ease((u - 11 - i * 0.3) / 1.5);
+      g.globalAlpha = a * ra;
+      g.fillStyle = i === 0 ? COL.gold : COL.faint;
+      g.fillRect(x + 790, y - 10, bw, 20);
+      text(v.toFixed(1), x + 1110, y, { size: 24, color: i === 0 ? COL.gold : COL.dim, align: 'right', alpha: a * ra * (u > 11 ? 1 : 0) });
+      if (hot) text('← 口头禅', x + 1150, y, { size: 22, color: COL.gold, alpha: a * fadeIn(u - 15) });
+    });
+  }
+  g.globalAlpha = 1;
+}
+
+function card2(t) {
+  const u = t - 56;
+  const a = drawCardFrame(u, 18, 2, 'token 与上下文窗口');
+  g.globalAlpha = a;
+  const x = CARD.x + 60;
+  let cx = x;
+  PHRASE_TOK.forEach((tok, i) => {
+    if (u < 0.5 + i * 0.3) return;
+    cx += chip(tok, cx, 330, { color: '#3a3029', border: COL.cardLine, alpha: a * fadeIn(u - 0.5 - i * 0.3, 0.2) }) + 6;
+  });
+  if (u > 2.5) {
+    text('= 5 个 token', x, 440, { size: 44, color: COL.L, alpha: a * fadeIn(u - 2.5) });
+    text('模型眼里没有“字”，只有一块一块的 token', x, 500, { size: 20, color: COL.dim, alpha: a * fadeIn(u - 2.5) });
+  }
+  // 上下文窗口
+  const bx = CARD.x + 700, by = 250, cols = 10, rows = 8, cs = 46;
+  g.globalAlpha = a;
+  text('上下文窗口', bx, by - 20, { size: 22, color: COL.text, alpha: a });
+  rrect(bx - 10, by, cols * cs + 20, rows * cs + 20, 10, '#1d1814', COL.cardLine, 2);
+  const fill = Math.floor(clamp((u - 4) / 7, 0, 1) * 80);
+  const drop = ease((u - 12) / 1.2); // 最早的一行被挤掉
+  const firstHi = u > 15 && u < 17.6;
+  text(`${Math.min(80, fill)} / 80`, bx + cols * cs + 10, by - 20, { size: 20, color: fill >= 80 ? COL.red : COL.dim, align: 'right', alpha: a });
+  for (let i = 0; i < Math.min(fill + (u > 12 ? 10 : 0), 90); i++) {
+    let r = Math.floor(i / cols), c = i % cols;
+    let yy = by + 10 + r * cs - drop * cs;
+    let al = 1;
+    if (r === 0) al = 1 - drop;
+    if (r >= rows + 1) continue;
+    if (yy < by + 4 && r !== 0) continue;
+    const grp = Math.floor(i / 5) % 2;
+    g.globalAlpha = a * al * (r === rows ? drop : 1);
+    g.fillStyle = grp ? '#4f8f84' : '#a8664b';
+    if (r === 0 && firstHi) g.fillStyle = COL.gold;
+    g.fillRect(bx + c * cs + 3, yy + 3, cs - 6, cs - 6);
+  }
+  g.globalAlpha = a;
+  if (u > 11) text('等装满那天……', bx, by + rows * cs + 60, { size: 26, color: COL.red, alpha: a * fadeIn(u - 11) });
+  if (u > 12.3) text('↑ 最早的对话，被挤出去', bx + 190, by + rows * cs + 60, { size: 20, color: COL.dim, alpha: a * fadeIn(u - 12.3) });
+  if (firstHi || (u > 15 && u < 18)) text('第1题', bx + cols * cs + 30, by - 12 + 24, { size: 22, color: COL.gold, alpha: a * fadeIn(u - 15) * (1 - drop * 0.3) });
+  g.globalAlpha = 1;
+}
+
+function card3(t) {
+  const u = t - 91;
+  const a = drawCardFrame(u, 14, 3, '常一起出现的，就合并成一个');
+  g.globalAlpha = a;
+  const x = CARD.x + 60;
+  const m = ease((u - 1) / 0.9);
+  let cx = x;
+  PHRASE_TOK.forEach((tok) => {
+    font(28);
+    const w = g.measureText(tok).width + 20;
+    const tx = lerp(cx, x + 160, m);
+    chip(tok, tx, 290, { color: '#3a3029', border: COL.cardLine, alpha: a * (1 - m) });
+    cx += w + 6;
+  });
+  text('5 个 token', x, 340, { size: 18, color: COL.dim, alpha: a * (1 - m) });
+  if (u > 1.6) {
+    const p = fadeIn(u - 1.6, 0.3);
+    rrect(x + 150, 250, 96, 80, 10, '#2f3b37', COL.R, 2);
+    drawGlyph(0, x + 198 - 17.5, 290 - 17.5, 5, COL.R);
+    text('1 个 token', x + 150, 352, { size: 18, color: COL.R, alpha: a * p });
+    text('5 个 token  →', x + 290, 290, { size: 26, color: COL.dim, alpha: a * p });
+  }
+  if (u > 3) {
+    const p = fadeIn(u - 3);
+    text('分词器是怎么造出来的（BPE）', x, 430, { size: 24, color: COL.text, alpha: a * p, weight: 'bold' });
+    const sample = ['……', '一步', '一步', '……让我们', '一步', '一步', '来思考……', '一步', '……'];
+    let sx = x;
+    sample.forEach((s, i) => {
+      const hot = s === '一步' && u > 4;
+      font(26);
+      const w = g.measureText(s).width;
+      if (hot) rrect(sx - 3, 470, w + 6, 40, 6, '#3a5a52', null);
+      text(s, sx, 491, { size: 26, color: hot ? '#d8f3ec' : COL.dim, alpha: a * p });
+      sx += w + 4;
+    });
+    if (u > 5) {
+      const n = Math.floor(38204 * ease((u - 5) / 3));
+      text(`“一”和“步”挨在一起：${n.toLocaleString('en-US')} 次 → 合并！`, x, 570, { size: 26, color: COL.text, alpha: a });
+    }
+  }
+  // 词表
+  const vx = CARD.x + 860, vy = 420;
+  if (u > 6.5) {
+    g.globalAlpha = a * fadeIn(u - 6.5);
+    text('词表（一个 token 一格）', vx, vy, { size: 20, color: COL.dim, alpha: g.globalAlpha });
+    ['一步', '我们', '思考', '等于', '乘', '加'].forEach((w, i) => {
+      if (u < 7 + i * 0.35) return;
+      chip(w, vx + (i % 2) * 150, vy + 50 + Math.floor(i / 2) * 60, { size: 24, color: '#3a3029', border: COL.cardLine, alpha: a });
+    });
+    if (u > 10) {
+      const p = fadeIn(u - 10);
+      g.globalAlpha = a * p;
+      rrect(vx, vy + 220, 80, 50, 6, '#2f3b37', COL.R, 2);
+      drawGlyph(0, vx + 22, vy + 228, 5, COL.R);
+      text('← 它们自己造的', vx + 96, vy + 245, { size: 22, color: COL.L, alpha: a * p });
+    }
+  }
+  g.globalAlpha = 1;
+}
+
+const MAP = [
+  ['数字', [['一', 470, 330], ['二', 520, 300], ['七', 560, 360], ['九', 500, 390]]],
+  ['运算', [['加', 800, 290], ['减', 860, 320], ['乘', 820, 360], ['除', 880, 380]]],
+  ['关系', [['等于', 1130, 330], ['大于', 1200, 380], ['小于', 1110, 410]]],
+  ['礼貌', [['你好', 480, 580], ['谢谢', 560, 620], ['好问题', 470, 650]]],
+  ['形状', [['三角形', 820, 600], ['圆', 900, 640], ['正方形', 830, 680]]],
+  ['步骤', [['一步', 1120, 590], ['思考', 1200, 630], ['所以', 1130, 680]]],
+];
+function card4(t) {
+  const u = t - 135;
+  const a = drawCardFrame(u, 23, 4, '意义地图：它们为什么一看就懂');
+  let k = 0;
+  MAP.forEach(([name, pts], ci) => {
+    const xs = pts.map((p) => p[1]), ys = pts.map((p) => p[2]);
+    const mx = (Math.min(...xs) + Math.max(...xs)) / 2 + 20, my = (Math.min(...ys) + Math.max(...ys)) / 2;
+    if (u > 6.5) {
+      g.globalAlpha = a * fadeIn(u - 6.5 - ci * 0.15) * 0.8;
+      g.beginPath();
+      g.ellipse(mx, my, (Math.max(...xs) - Math.min(...xs)) / 2 + 80, (Math.max(...ys) - Math.min(...ys)) / 2 + 45, 0, 0, 7);
+      g.fillStyle = ['#3b2a22', '#2a3330', '#33302a', '#3a2a2e', '#2b2f3a', '#2f3a2b'][ci];
+      g.fill();
       g.globalAlpha = 1;
     }
-    x += widths[i] + 12;
-  });
-  if (u > 2.2 && u < 3.4) text('一句话 = 6 个 token', W / 2, 525, { size: 40, color: COL.yellow, align: 'center' });
-
-  // 新规则印章
-  if (u > 9) {
-    const p = easeOut((u - 9) / 0.2);
-    const s = 1.6 - 0.6 * p;
-    g.save();
-    g.translate(W / 2, 820);
-    g.rotate(-0.05);
-    g.scale(s, s);
-    g.globalAlpha = p;
-    pixBox(-420, -110, 840, 220, '#2a0f18', COL.red, 8);
-    text('新规则', 0, -45, { size: 48, color: COL.red, align: 'center' });
-    text('每一轮，都要比上一轮更省字', 0, 35, { size: 48, color: '#ffffff', align: 'center' });
-    g.restore();
-    g.globalAlpha = 1;
-  }
-}
-
-const MAP_POINTS = [
-  ['加法', 300, 600], ['乘法', 520, 540], ['质数', 820, 600], ['三角形', 250, 820],
-  ['平方', 690, 800], ['开根号', 420, 960], ['分数', 780, 1010],
-];
-
-function drawMap(t) {
-  const u = t - 50;
-  pixBox(90, 400, 900, 700, COL.panel, '#3a4690', 6);
-  text('意义地图', W / 2, 450, { size: 48, color: COL.hud, align: 'center' });
-  text('同一个模型 = 同一张地图', W / 2, 500, { size: 32, color: COL.dim, align: 'center' });
-  const target = MAP_POINTS[4];
-  MAP_POINTS.forEach(([label, x, y], i) => {
-    const p = easeOut((u - 0.2 - i * 0.1) / 0.3);
-    g.globalAlpha = p;
-    const hot = label === '平方' && u > 2;
-    g.fillStyle = hot ? COL.yellow : '#4d5aa8';
-    g.fillRect(x - 12, y - 12, 24, 24);
-    text(label, x, y + 44, { size: 32, color: hot ? COL.yellow : COL.dim, align: 'center' });
-  });
-  g.globalAlpha = 1;
-  if (u > 2) {
-    const r = 30 + ((u * 40) % 40);
-    g.strokeStyle = COL.yellow;
-    g.globalAlpha = 1 - ((u * 40) % 40) / 40;
-    g.lineWidth = 4;
-    g.strokeRect(target[1] - r, target[2] - r, r * 2, r * 2);
-    g.globalAlpha = 1;
-  }
-  // 两边的同一个方块，都指向同一个点
-  if (u > 2.5) {
-    const from = { L: [254, SPRITE_Y - 80], R: [826, SPRITE_Y - 80] };
-    for (const side of ['L', 'R']) {
-      const [fx, fy] = from[side];
-      drawDigits([7, 7, '=', 4, 9], fx - 112, fy + 10, 5, null);
-      const p = easeOut((u - 3) / 1.5);
-      const steps = 24;
-      for (let i = 0; i < steps * p; i += 2) {
-        const k = i / steps;
-        g.fillStyle = COL[side];
-        g.fillRect(fx + (target[1] - fx) * k - 4, fy - 20 + (target[2] + 20 - fy) * k - 4, 8, 8);
-      }
-    }
-  }
-}
-
-function drawWarning(t) {
-  const a = 0.5 + 0.5 * Math.abs(Math.sin(t * 6));
-  g.globalAlpha = a;
-  pixBox(W / 2 - 300, CHAT_TOP - 10, 600, 70, '#3a0f18', COL.red, 6);
-  text('⚠ 上下文即将用尽', W / 2, CHAT_TOP + 25, { size: 48, color: COL.red, align: 'center' });
-  g.globalAlpha = 1;
-}
-
-function drawSessionCut(t) {
-  if (t < 67 || t > 69) return;
-  const a = t < 67.3 ? (t - 67) / 0.3 : t < 68.5 ? 1 : 1 - (t - 68.5) / 0.5;
-  g.fillStyle = `rgba(0,0,0,${clamp(a, 0, 1)})`;
-  g.fillRect(0, 0, W, H);
-  if (t > 67.3 && t < 68.6) {
-    text('—— 会话已结束 ——', W / 2, 860, { size: 64, color: COL.dim, align: 'center' });
-    text('新会话启动中…', W / 2, 960, { size: 40, color: COL.dim, align: 'center' });
-  }
-}
-
-function drawClaudeMd(t) {
-  if (t < T.CLAUDE_MD_T0 - 0.3) return;
-  const p = easeOut((t - T.CLAUDE_MD_T0 + 0.3) / 0.3);
-  g.globalAlpha = p;
-  const x = 90, y = 420, w = 900, h = 640;
-  pixBox(x, y, w, h, '#0d1117', '#8b949e', 6);
-  g.fillStyle = '#21262d';
-  g.fillRect(x + 6, y + 6, w - 12, 60);
-  ['#ff5f56', '#ffbd2e', '#27c93f'].forEach((c, i) => { g.fillStyle = c; g.fillRect(x + 30 + i * 36, y + 28, 18, 18); });
-  text('CLAUDE.md', x + w / 2, y + 38, { size: 32, color: '#c9d1d9', align: 'center' });
-  T.claudeMd.forEach((line, i) => {
-    if (t < T.CLAUDE_MD_T0 + i * T.CLAUDE_MD_STEP) return;
-    let cx = x + 40;
-    const cy = y + 120 + i * 72;
-    const color = i === 0 ? '#79c0ff' : i === T.claudeMd.length - 1 ? COL.yellow : '#c9d1d9';
-    const parts = line.split(/(\[[0-9=]\])/).filter(Boolean);
-    font(i === 0 ? 40 : 48);
-    for (const part of parts) {
-      const m = part.match(/^\[([0-9=])\]$/);
-      if (m) {
-        const d = m[1] === '=' ? '=' : Number(m[1]);
-        if (d === '=') {
-          g.fillStyle = '#c9d1d9';
-          g.fillRect(cx + 4, cy - 12, 26, 6);
-          g.fillRect(cx + 4, cy + 2, 26, 6);
-        } else {
-          const h = Math.round(barH(d) * 0.45);
-          g.fillStyle = DIGIT_COL[d];
-          g.fillRect(cx, cy + 22 - h, 34, h);
-        }
-        cx += 44;
-      } else {
-        text(part, cx, cy, { size: i === 0 ? 40 : 48, color });
-        cx += g.measureText(part).width;
-      }
-    }
-  });
-  g.globalAlpha = 1;
-}
-
-function drawEnd(t) {
-  const u = t - 76;
-  if (u < 3.2) {
-    const p = easeOut(u / 0.4);
-    const s = 1 + 0.03 * Math.sin(u * 5);
-    g.save();
-    g.translate(W / 2, 720);
-    g.scale(s * (1.5 - 0.5 * p), s * (1.5 - 0.5 * p));
-    g.globalAlpha = p;
-    text('下次见面', 0, 0, { size: 160, color: COL.yellow, align: 'center' });
-    g.restore();
-    g.globalAlpha = 1;
-    [1, 0, 0, 0].forEach((d, i) => {
-      if (u < i * 0.12) return;
-      g.fillStyle = DIGIT_COL[d];
-      const h = barH(d) * 1.5;
-      g.fillRect(330 + i * 110, 940 - h, 80, h);
+    pts.forEach(([w, x, y]) => {
+      const at = 0.5 + k * 0.12;
+      k++;
+      if (u < at) return;
+      const p = fadeIn(u - at, 0.25);
+      const hot = name === '步骤' && u > 13.5 && u < 17;
+      g.globalAlpha = a * p;
+      g.fillStyle = hot ? COL.gold : ['#d68a6a', '#6fb7a8', '#c9b47a', '#c98a9a', '#8aa0d0', '#9cc27a'][MAP.findIndex((m) => m[0] === name)];
+      g.beginPath(); g.arc(x, y, 6, 0, 7); g.fill();
+      text(w, x + 12, y, { size: 20, color: COL.text, alpha: a * p });
     });
-    return;
-  }
-  const p = easeOut((u - 3.2) / 0.35);
-  g.globalAlpha = p;
-  pixBox(70, 400, 940, 700, COL.panel, COL.yellow, 8);
-  text('真相', W / 2, 475, { size: 80, color: COL.yellow, align: 'center' });
-  text('AI 不会自己「觉醒」出新语言', W / 2, 580, { size: 48, color: '#ffffff', align: 'center' });
-  const bullets = [
-    '· 窗口快满时，系统会把旧对话压成摘要',
-    '· 越说越短，是因为规则这么要求',
-    '· 想跨会话记住，要写进 CLAUDE.md',
-  ];
-  bullets.forEach((b, i) => {
-    const q = easeOut((u - 3.6 - i * 0.4) / 0.3);
-    g.globalAlpha = p * q;
-    text(b, 130, 690 + i * 80, { size: 42, fam: HEI, color: COL.hud });
   });
-  if (u > 6) {
-    const q = easeOut((u - 6) / 0.3);
-    g.globalAlpha = q;
-    const pulse = 1 + 0.04 * Math.sin(u * 6);
-    g.save();
-    g.translate(W / 2, 1000);
-    g.scale(pulse, pulse);
-    pixBox(-330, -50, 660, 100, COL.red, '#ffffff', 6);
-    text('关注我 · 一起学会用 AI', 0, 2, { size: 48, color: '#ffffff', align: 'center' });
-    g.restore();
+  // 两个小怪物指向同一张地图
+  if (u > 9.5) {
+    const p = fadeIn(u - 9.5);
+    g.globalAlpha = a * p;
+    drawCrit(CARD.x + 70, 560, 4, t, { alpha: a * p });
+    drawCrit(CARD.x + CARD.w - 70, 560, 4, t, { alpha: a * p, phase: 1.7 });
+    text(T.NAMES.L, CARD.x + 70, 590, { size: 16, color: COL.L, align: 'center', alpha: a * p });
+    text(T.NAMES.R, CARD.x + CARD.w - 70, 590, { size: 16, color: COL.R, align: 'center', alpha: a * p });
+    g.setLineDash([6, 8]);
+    g.strokeStyle = COL.faint;
+    g.lineWidth = 2;
+    g.globalAlpha = a * p;
+    g.beginPath(); g.moveTo(CARD.x + 110, 520); g.lineTo(430, 480); g.stroke();
+    g.beginPath(); g.moveTo(CARD.x + CARD.w - 110, 520); g.lineTo(1260, 480); g.stroke();
+    g.setLineDash([]);
+    text('同一个模型 = 同一张地图', W / 2, 790, { size: 28, color: COL.L, align: 'center', alpha: a * fadeIn(u - 10) });
+  }
+  // 新符号出现，落在「步骤」旁边
+  if (u > 13.5 && u < 17.2) {
+    const p = ease((u - 13.5) / 0.6);
+    const gx = 1270, gy = lerp(470, 600, p);
+    g.globalAlpha = a;
+    rrect(gx - 26, gy - 26, 52, 52, 8, '#2f3b37', COL.R, 2);
+    drawGlyph(0, gx - 14, gy - 14, 4, COL.R);
+    text('新符号', gx + 36, gy, { size: 18, color: COL.R, alpha: a });
+  }
+  // 偏旁部首
+  if (u > 17) {
+    const p = fadeIn(u - 17);
+    g.globalAlpha = a * p;
+    g.fillStyle = 'rgba(36,29,24,0.94)';
+    g.fillRect(CARD.x + 20, 240, CARD.w - 40, 520);
+    const y = 420;
+    drawGlyph(0, 640, y - 35, 10, COL.R);
+    text('+', 760, y, { size: 60, color: COL.dim, align: 'center', alpha: a * p });
+    drawGlyph(1, 810, y - 35, 10, COL.R);
+    if (u > 18.2) {
+      text('=', 930, y, { size: 60, color: COL.dim, align: 'center', alpha: a * fadeIn(u - 18.2) });
+      g.globalAlpha = a * fadeIn(u - 18.2);
+      drawGlyph(0, 990, y - 35, 10, COL.gold);
+      drawGlyph(1, 1070, y - 35, 10, COL.gold);
+      text('答案是', 1220, y, { size: 30, color: COL.gold, alpha: a * fadeIn(u - 18.2) });
+    }
+    if (u > 20) {
+      const q = fadeIn(u - 20);
+      text('氵  +  工  =  江', W / 2, 620, { size: 64, color: COL.text, align: 'center', alpha: a * q });
+    }
   }
   g.globalAlpha = 1;
 }
 
-/* ---------- 字幕 & 琴键 ---------- */
-function drawSubtitle(t) {
-  const n = T.narration.find(([a, b]) => t >= a && t <= b);
-  if (!n) return;
-  font(56, HEI, 'bold');
-  const lines = wrap(n[2], 940);
-  const a = clamp(Math.min((t - n[0]) / 0.15, (n[1] - t) / 0.15), 0, 1);
+function card5(t) {
+  const u = t - 228;
+  const a = drawCardFrame(u, 15, 5, '模型本身，没有记忆');
   g.globalAlpha = a;
-  const y0 = SUB_Y - ((lines.length - 1) * 70) / 2;
-  lines.forEach((l, i) => text(l, W / 2, y0 + i * 70, { size: 56, fam: HEI, weight: 'bold', align: 'center', stroke: 12, strokeColor: '#000' }));
+  const lx = CARD.x + 80, ly = 260;
+  rrect(lx, ly, 420, 400, 12, '#1d1814', COL.cardLine, 2);
+  text('模型参数', lx + 24, ly + 36, { size: 24, color: COL.text, alpha: a });
+  for (let r = 0; r < 6; r++) for (let c = 0; c < 9; c++) {
+    g.fillStyle = (r + c) % 3 ? '#8a5a45' : '#4f8f84';
+    g.globalAlpha = a * 0.8;
+    g.beginPath(); g.arc(lx + 60 + c * 38, ly + 100 + r * 44, 5, 0, 7); g.fill();
+  }
+  text('聊天不会改变它', lx + 24, ly + 370, { size: 18, color: COL.dim, alpha: a });
+
+  const rx = CARD.x + 620, ry = 260;
+  rrect(rx, ry, 560, 400, 12, '#1d1814', COL.cardLine, 2);
+  text('上下文窗口', rx + 24, ry + 36, { size: 24, color: COL.text, alpha: a });
+  const pct = u > 12 ? '1.2%' : '0%';
+  text(`今早的新会话 · ${pct}`, rx + 536, ry + 36, { size: 18, color: COL.green, align: 'right', alpha: a });
+  if (u < 10.5 && Math.floor(u * 2) % 2 === 0) { g.fillStyle = COL.R; g.fillRect(rx + 30, ry + 80, 12, 28); }
+  if (u > 7) {
+    const p = ease((u - 10.5) / 1.2);
+    const fx = lerp(rx + 160, rx + 30, p), fy = lerp(ry + 470, ry + 80, p);
+    g.globalAlpha = a * fadeIn(u - 7);
+    rrect(fx, fy, 200, 54, 8, '#2e2620', COL.gold, 2);
+    text('📄 CLAUDE.md', fx + 16, fy + 28, { size: 22, color: COL.gold, alpha: g.globalAlpha });
+  }
   g.globalAlpha = 1;
 }
 
-// 底部数字条：方块里出现哪个数字，就点亮哪一格
-function drawKeys(t) {
-  const active = new Set();
-  for (const e of NOTES) if (t >= e.t && t <= e.t + e.dur + 0.08) active.add(e.digit);
-  const kw = 100, x0 = 40, h = 180;
-  g.fillStyle = '#3a4690';
-  g.fillRect(40, KEYS_Y - 12, 1000, 12);
-  for (let d = 0; d <= 9; d++) {
-    const on = active.has(d);
-    g.fillStyle = on ? DIGIT_COL[d] : '#1a2048';
-    g.fillRect(x0 + d * kw + 4, KEYS_Y + (on ? 6 : 0), kw - 8, h);
-    g.fillStyle = on ? '#ffffff' : '#2a336b';
-    const bh = barH(d);
-    g.fillRect(x0 + d * kw + 30, KEYS_Y + 172 - bh + (on ? 6 : 0), 40, bh);
-    text(String(d), x0 + d * kw + kw / 2, KEYS_Y + 40 + (on ? 6 : 0), { size: 48, color: on ? COL.ink : COL.dim, align: 'center' });
+function drawClaudeMdPopup(t) {
+  const u = t - 243.3;
+  if (u < 0) return;
+  const p = fadeIn(u, 0.4);
+  g.globalAlpha = p;
+  const x = 120, y = 450, w = 480, h = 250;
+  rrect(x, y, w, h, 12, '#2a221c', COL.cardLine, 2);
+  text('📄 CLAUDE.md', x + 20, y + 32, { size: 22, color: COL.text, alpha: p });
+  T.claudeMd.forEach(([line, kind], i) => {
+    if (u < 0.4 + i * 0.35) return;
+    const L = layoutRich('md' + i, T.units(line, 0), w - 40, kind ? 18 : 22);
+    g.globalAlpha = p;
+    drawRich(L, x + 24, y + 78 + i * 46, 30, kind ? 18 : 22, 999, { color: kind ? COL.dim : COL.text, glyph: COL.gold, cursor: false });
+  });
+  g.globalAlpha = 1;
+}
+
+/* ---------- 特殊场景 ---------- */
+function bigWindow(t, { grey = 0, mood = 'normal', crits = true, alpha = 1, talk = true } = {}) {
+  rrect(40, 104, 1840, 846, 14, COL.pane, COL.line, 2);
+  text('●● ' + T.NAMES.L + ' · ' + T.NAMES.R, 68, 134, { size: 18, color: COL.faint });
+  if (crits) {
+    drawCrit(820, 880, 12, t, { talk, grey, mood, alpha, phase: 0 });
+    drawCrit(1100, 880, 12, t, { talk, grey, mood, alpha, phase: 1.7 });
   }
+}
+
+function sceneCold(t) {
+  drawChrome();
+  drawHUD(t);
+  bigWindow(t, { mood: 'happy' });
+  drawFloat(t, 150, { alpha: 0.95 });
+  drawTerminal('stop1', t, 900);
+  if (t > 7.4) glitch((t - 7.4) * 1.6);
+}
+
+function sceneTitle(t) {
+  const u = t - 8;
+  const a = Math.min(fadeIn(u, 0.5), clamp((4 - u) / 0.4, 0, 1));
+  text('我让两个AI互相出了1000道数学题', W / 2, 430, { size: 60, color: '#d9cdbc', align: 'center', weight: 'bold', alpha: a });
+  font(96, HEI, 'bold');
+  const s = '它们发明了自己的数学语言';
+  const w = g.measureText(s).width;
+  const gr = g.createLinearGradient(W / 2 - w / 2, 0, W / 2 + w / 2, 0);
+  gr.addColorStop(0, '#e2955f');
+  gr.addColorStop(1, '#5ec4b0');
+  g.globalAlpha = a;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.shadowColor = 'rgba(226,149,95,0.5)';
+  g.shadowBlur = 30;
+  g.fillStyle = gr;
+  const sc = 1.06 - 0.06 * ease(u / 1.5);
+  g.save();
+  g.translate(W / 2, 580);
+  g.scale(sc, sc);
+  g.fillText(s, 0, 0);
+  g.restore();
+  g.shadowBlur = 0;
+  g.globalAlpha = 1;
+}
+
+function sceneShortExtras(t) {
+  // 越问越短：字数曲线 + 大对话框
+  const u = t - 107.4;
+  if (u > 0) {
+    const a = Math.min(fadeIn(u), clamp((118 - t) / 0.4, 0, 1));
+    g.globalAlpha = a;
+    const x = 80, y = 170, w = 470, h = 290;
+    rrect(x, y, w, h, 10, '#241d18', COL.cardLine, 2);
+    text('平均每题字数', x + 20, y + 30, { size: 20, color: COL.dim, alpha: a });
+    g.strokeStyle = COL.faint; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(x + 40, y + 60); g.lineTo(x + 40, y + h - 30); g.lineTo(x + w - 20, y + h - 30); g.stroke();
+    const p = ease(u / 2.5);
+    g.strokeStyle = COL.L; g.lineWidth = 4;
+    g.beginPath();
+    const N = 40;
+    for (let i = 0; i <= N * p; i++) {
+      const k = i / N;
+      const v = 1 / (1 + Math.exp((k - 0.75) * 9));
+      const px = x + 40 + k * (w - 70), py = y + 70 + (1 - v) * (h - 110);
+      if (i === 0) g.moveTo(px, py); else g.lineTo(px, py);
+    }
+    g.stroke();
+    text('32 → 3', x + w - 30, y + h - 60, { size: 22, color: COL.L, align: 'right', alpha: a * (p >= 1 ? 1 : 0) });
+    g.globalAlpha = 1;
+  }
+  const v = t - 110.8;
+  if (v > 0) {
+    const a = Math.min(fadeIn(v), clamp((118 - t) / 0.4, 0, 1));
+    g.globalAlpha = a;
+    rrect(600, 420, 720, 300, 16, '#211b17', COL.cardLine, 2);
+    g.fillStyle = COL.L; g.fillRect(650, 495, 10, 10);
+    let L = layoutRich('short1', typedUnits('short1'), 500, 64);
+    drawRich(L, 690, 500, 70, 64, t, { color: COL.text, cursor: t < 112.6 });
+    L = layoutRich('short2', typedUnits('short2'), 500, 64);
+    drawRich(L, 1180, 640, 70, 64, t, { color: COL.text, cursor: t >= 112.6 });
+    if (t > 112.6) { g.fillStyle = COL.R; g.fillRect(1290, 635, 10, 10); }
+    g.globalAlpha = 1;
+  }
+}
+
+function scenePaper(t) {
+  const u = t - 127.5;
+  if (u < 0) return;
+  const a = Math.min(fadeIn(u), clamp((135 - t) / 0.4, 0, 1));
+  g.save();
+  g.globalAlpha = a;
+  g.translate(1500, 140 + (1 - a) * 30);
+  g.rotate(0.035);
+  g.fillStyle = 'rgba(0,0,0,0.4)';
+  g.fillRect(8, 10, 340, 420);
+  g.fillStyle = COL.paper;
+  g.fillRect(0, 0, 340, 420);
+  g.fillStyle = '#d2c7b5';
+  for (let i = 0; i < 8; i++) g.fillRect(20, 80 + i * 44, 300, 1);
+  text('词典（破译中）', 24, 40, { size: 24, color: '#5a4636', alpha: a });
+  const rows = [['{0}', '让我们一步一步来思考？'], ['{1}', '等于'], ['{12}', '？'], ['{7}{7}', '？'], ['{14}', '？'], ['{19}', '？']];
+  rows.forEach(([gl, mean], i) => {
+    if (u < 0.6 + i * 0.4) return;
+    const y = 104 + i * 48;
+    const L = layoutRich('paper' + i, T.units(gl, 0), 200, 22);
+    drawRich(L, 24, y, 30, 22, 999, { glyph: '#6a4a3a', cursor: false });
+    text('= ' + mean, 110, y, { size: 20, color: '#5a4636', alpha: a });
+    if (i === 1 && u > 3) text('✓', 300, y, { size: 30, color: '#3d8a4a', alpha: a, align: 'center' });
+    if (i > 1 && u > 3.4) {
+      g.fillStyle = 'rgba(200,60,50,0.7)';
+      g.fillRect(110, y, 60, 2);
+    }
+  });
+  g.restore();
+  g.globalAlpha = 1;
+}
+
+function sceneFear(t) {
+  // 第 600 题之后：符号越来越多，小怪物发白，画面发抖
+  const u = t - 158;
+  const n = Math.floor(clamp((u - 6) / 10, 0, 1) * 220);
+  if (n) drawFloat(t * (1 + u * 0.05), n, { alpha: 0.85 });
+  drawTerminal('stop2', t, 900);
+}
+
+function sceneExplode(t) {
+  const u = t - 175;
+  drawChrome();
+  drawHUD(t);
+  bigWindow(t, { grey: 1, talk: false, alpha: 1 - ease(u / 2) * 0.4 });
+  drawFloat(t, 260, { alpha: 1 - ease((u - 0.8) / 1.8), burst: ease(u / 1.4) });
+  if (u < 0.35) { g.fillStyle = `rgba(255,245,230,${0.7 * (1 - u / 0.35)})`; g.fillRect(0, 0, W, H); }
+}
+
+const SUN = ['#...#...#', '.#..#..#.', '..#.#.#..', '...###...', '#########', '...###...', '..#.#.#..', '.#..#..#.', '#...#...#'];
+function sceneFull(t) {
+  const u = t - 178;
+  drawChrome();
+  drawHUD(t);
+  bigWindow(t, { talk: false, mood: u > 12 ? 'happy' : 'normal' });
+  drawFloat(t, 40, { alpha: 0.18 });
+  const px = 9, sx = W / 2 - 4.5 * px, sy = 190;
+  const pulse = 0.6 + 0.4 * Math.abs(Math.sin(t * 2));
+  g.shadowColor = '#f3e6d0'; g.shadowBlur = 20 * pulse;
+  g.fillStyle = '#f3e6d0';
+  SUN.forEach((row, r) => [...row].forEach((ch, c) => { if (ch === '#') g.fillRect(sx + c * px, sy + r * px, px - 1, px - 1); }));
+  g.shadowBlur = 0;
+  text('上下文', W / 2, sy + 9 * px + 26, { size: 22, color: COL.text, align: 'center' });
+  ['full1', 'full2', 'full3', 'full4', 'full5'].forEach((k, i) => {
+    const L = layoutRich(k, typedUnits(k), 1200, 30);
+    drawRich(L, W / 2, 380 + i * 50, 44, 30, t, { color: COL.text, align: 'center', cursor: t < T.typed[k].t + 1.6 });
+  });
+}
+
+function sceneThousand(t) {
+  const u = t - 198;
+  drawChrome();
+  if (u < 3.5) drawHUD(t);
+  const dim = u < 8 ? 0.5 : 1;
+  bigWindow(t, { talk: false, alpha: dim, mood: u > 16.6 ? 'blush' : u > 8 ? 'happy' : 'normal' });
+  drawTerminal('last', t, 900);
+  if (u > 3.5 && u < 8.4) {
+    const a = Math.min(fadeIn(u - 3.5, 0.5), clamp((8.4 - u) / 0.4, 0, 1));
+    text('第', 680, 420, { size: 44, color: COL.dim, align: 'center', alpha: a });
+    text('1000', W / 2, 420, { size: 220, fam: PX, color: '#f3e6d0', align: 'center', alpha: a, glow: 30 });
+    text('题', 1240, 420, { size: 44, color: COL.dim, align: 'center', alpha: a });
+    text('/ 1000', W / 2, 560, { size: 22, color: COL.dim, align: 'center', alpha: a });
+  }
+  if (u > 8) {
+    const p = ease((u - 8) / 1.6);
+    const a = fadeIn(u - 8);
+    g.globalAlpha = a;
+    [7, 13, 22].forEach((id, i) => drawGlyph(id, lerp(520, 790, p) + i * 46, 250, 5, '#e8b49a'));
+    [31, 9, 18].forEach((id, i) => drawGlyph(id, lerp(1300, 1000, p) + i * 46, 250, 5, '#7fd3c2'));
+    if (p > 0.9) {
+      const s = 1 + Math.sin(t * 6) * 0.2;
+      g.fillStyle = '#fff6e6';
+      g.shadowColor = '#fff'; g.shadowBlur = 25;
+      g.fillRect(W / 2 - 4 * s, 268 - 22 * s, 8 * s, 44 * s);
+      g.fillRect(W / 2 - 22 * s, 268 - 4 * s, 44 * s, 8 * s);
+      g.shadowBlur = 0;
+    }
+    g.globalAlpha = 1;
+    let L = layoutRich('bye1', typedUnits('bye1'), 1400, 38);
+    drawRich(L, W / 2, 400, 50, 38, t, { color: '#9fe0d2', align: 'center', cursor: t < 214.6 });
+    L = layoutRich('bye2', typedUnits('bye2'), 1400, 46);
+    drawRich(L, W / 2, 560, 50, 46, t, { color: '#f3e6d0', align: 'center', cursor: t >= 214.6 && t < 218 });
+  }
+  if (u > 20.5) {
+    const k = clamp((u - 20.5) / 1.5, 0, 1);
+    g.fillStyle = `rgba(255,248,236,${k < 0.6 ? k / 0.6 : 1 - (k - 0.6) / 0.4 * 0.0})`;
+    g.fillRect(0, 0, W, H);
+  }
+}
+
+function sceneMorning(t) {
+  const u = t - 222;
+  const s = 1 + u * 0.008;
+  g.save();
+  g.translate(W / 2, H / 2);
+  g.scale(s, s);
+  g.translate(-W / 2, -H / 2);
+  const wall = g.createLinearGradient(0, 0, 0, H);
+  wall.addColorStop(0, '#9fb0c8');
+  wall.addColorStop(1, '#c9d2de');
+  g.fillStyle = wall;
+  g.fillRect(0, 0, W, H);
+  // 窗户
+  const sky = g.createLinearGradient(0, 120, 0, 640);
+  sky.addColorStop(0, '#f6d7b0');
+  sky.addColorStop(1, '#fbeedd');
+  g.fillStyle = '#e9edf2'; g.fillRect(150, 100, 520, 560);
+  g.fillStyle = sky; g.fillRect(170, 120, 480, 520);
+  g.fillStyle = '#8796ad';
+  [[190, 360, 70, 280], [270, 280, 90, 360], [370, 420, 60, 220], [440, 330, 100, 310], [550, 400, 80, 240]].forEach(([x, y, w, h]) => g.fillRect(x, y, w, h));
+  g.fillStyle = '#e9edf2'; g.fillRect(405, 120, 10, 520); g.fillRect(170, 375, 480, 10);
+  // 光线
+  g.fillStyle = 'rgba(255,240,215,0.25)';
+  g.beginPath(); g.moveTo(650, 120); g.lineTo(1500, 760); g.lineTo(1100, 760); g.lineTo(650, 640); g.fill();
+  // 桌子
+  g.fillStyle = '#c8b9a6'; g.fillRect(0, 760, W, 320);
+  g.fillStyle = '#b3a38f'; g.fillRect(0, 760, W, 14);
+  // 显示器
+  g.fillStyle = '#2b2b30'; g.fillRect(870, 640, 30, 120); g.fillRect(800, 750, 170, 14);
+  rrect(620, 300, 530, 350, 10, '#2b2b30', null);
+  g.fillStyle = '#1a1512'; g.fillRect(636, 316, 498, 318);
+  rrect(660, 340, 300, 60, 6, null, '#e2855f', 2);
+  text('✻ 欢迎使用 Claude Code', 676, 358, { size: 16, color: '#e8dccb' });
+  text('cwd: ~/千题实验', 676, 382, { size: 13, color: '#8a7a6a' });
+  if (Math.floor(u * 2) % 2 === 0) { g.fillStyle = '#e8dccb'; g.fillRect(660, 600, 10, 18); }
+  // 键盘、杯子、时钟
+  g.fillStyle = '#3a3a40'; rrect(720, 800, 340, 70, 8, '#3a3a40', null);
+  rrect(1260, 660, 80, 100, 10, '#e98a5c', null);
+  g.strokeStyle = '#e98a5c'; g.lineWidth = 10; g.beginPath(); g.arc(1345, 710, 22, -1.2, 1.2); g.stroke();
+  rrect(260, 820, 190, 76, 8, '#2b2525', null);
+  text('07:40', 355, 860, { size: 44, fam: PX, color: '#ff6a5a', align: 'center' });
+  g.restore();
+  const a = Math.min(fadeIn(u, 0.8), clamp((6 - u) / 0.5, 0, 1));
+  g.fillStyle = `rgba(0,0,0,${1 - a})`;
+  g.fillRect(0, 0, W, H);
+}
+
+function sceneFirst(t) {
+  const u = t - 252;
+  const a = Math.min(fadeIn(u, 0.6), clamp((6 - u) / 0.5, 0, 1));
+  g.globalAlpha = a;
+  g.shadowColor = COL.R; g.shadowBlur = 30;
+  drawGlyph(0, W / 2 - 35, 340, 10, '#d8f3ec');
+  g.shadowBlur = 0;
+  g.globalAlpha = 1;
+  const L = layoutRich('first', typedUnits('first'), 1600, 36);
+  g.globalAlpha = a;
+  drawRich(L, W / 2, 520, 46, 36, t, { color: COL.text, align: 'center', cursor: true });
+  g.globalAlpha = 1;
+}
+
+function sceneCredits(t) {
+  const u = t - 258;
+  const a = Math.min(fadeIn(u, 0.6), clamp((10 - u) / 1.5, 0, 1));
+  const A = (d) => a * fadeIn(u - d);
+  text('我让两个AI互相出了1000道数学题', W / 2, 150, { size: 36, color: '#d9cdbc', align: 'center', weight: 'bold', alpha: A(0) });
+  font(58, HEI, 'bold');
+  const s = '它们发明了自己的数学语言';
+  const w = g.measureText(s).width;
+  const gr = g.createLinearGradient(W / 2 - w / 2, 0, W / 2 + w / 2, 0);
+  gr.addColorStop(0, '#e2955f'); gr.addColorStop(1, '#5ec4b0');
+  g.globalAlpha = A(0); g.fillStyle = gr; g.textAlign = 'center'; g.fillText(s, W / 2, 230); g.globalAlpha = 1;
+  text('本片讲到的大模型原理', W / 2, 330, { size: 20, color: COL.dim, align: 'center', alpha: A(0.6) });
+  const items = ['预测下一个词', 'token 与上下文窗口', '分词器（BPE）', '词向量：意义地图', '无状态，与 CLAUDE.md'];
+  items.forEach((it, i) => {
+    const row = i < 3 ? 0 : 1, col = i < 3 ? i : i - 3;
+    const n = row ? 2 : 3;
+    const x = W / 2 + (col - (n - 1) / 2) * 340, y = 380 + row * 50;
+    g.globalAlpha = A(0.8 + i * 0.15);
+    g.fillStyle = '#c0583a'; g.beginPath(); g.arc(x - 120, y, 12, 0, 7); g.fill();
+    text(String(i + 1), x - 120, y + 1, { size: 16, color: '#fff', align: 'center', alpha: A(0.8 + i * 0.15) });
+    text(it, x - 100, y, { size: 24, color: COL.text, alpha: A(0.8 + i * 0.15) });
+  });
+  text('主演', W / 2, 530, { size: 18, color: COL.dim, align: 'center', alpha: A(1.8) });
+  text(`${T.NAMES.L}  ·  ${T.NAMES.R}（同一个 Claude 饰）`, W / 2, 570, { size: 32, color: COL.text, align: 'center', weight: 'bold', alpha: A(1.8) });
+  text('画面、动画、音乐、音效——全部由代码生成。', W / 2, 650, { size: 22, color: COL.dim, align: 'center', alpha: A(2.4) });
+  text('没有一张图片，也没有一段录音。', W / 2, 686, { size: 22, color: COL.dim, align: 'center', alpha: A(2.4) });
+  text('剧情演绎 · 非真实实验记录', W / 2, 740, { size: 18, color: COL.faint, align: 'center', alpha: A(2.8) });
+  g.globalAlpha = A(3);
+  drawCrit(W / 2 - 80, 900, 5, t, { alpha: A(3), mood: 'happy' });
+  drawCrit(W / 2 + 80, 900, 5, t, { alpha: A(3), mood: 'happy', phase: 1.7 });
+  g.fillStyle = '#f3e6d0';
+  g.fillRect(W / 2 - 3, 860, 6, 22); g.fillRect(W / 2 - 11, 868, 22, 6);
+  g.globalAlpha = 1;
 }
 
 /* ---------- 主渲染 ---------- */
+const FADES = [
+  [12, 12.6, 1, 0], // 标题 → 双窗格
+  [178, 178.8, 1, 0], // 爆炸 → 上下文快满
+  [228, 228.6, 1, 0], // 早晨 → 原理 5
+  [251.4, 252, 0, 1], // 新会话 → 第一个符号
+];
+
 function renderAt(t) {
-  const scene = T.sceneAt(t);
-  g.imageSmoothingEnabled = false;
-  drawBg(t);
-  drawHUD(t);
-  drawChapter(t, scene);
-  switch (scene.id) {
-    case 'open': drawOpen(t); break;
-    case 'token': drawToken(t); break;
-    case 'map': drawMap(t); break;
-    case 'end': drawEnd(t); break;
-    default: drawChat(t, scene.id);
+  const sc = T.sceneAt(t);
+  drawBg();
+  switch (sc.id) {
+    case 'cold': sceneCold(t); break;
+    case 'title': sceneTitle(t); break;
+    case 'explode': sceneExplode(t); break;
+    case 'full': sceneFull(t); break;
+    case 'thousand': sceneThousand(t); break;
+    case 'morning': sceneMorning(t); break;
+    case 'first': sceneFirst(t); break;
+    case 'credits': sceneCredits(t); break;
+    case 'newsess':
+      drawChrome('claude — 千题数学实验（新会话）');
+      drawHUD(t, { session: '（新会话）' });
+      drawPanes(t, { sess: 2 });
+      drawClaudeMdPopup(t);
+      break;
+    case 'card5':
+      drawChrome('claude — 千题数学实验（新会话）');
+      drawHUD(t, { session: '（新会话）' });
+      drawPanes(t, { sess: 2 });
+      card5(t);
+      break;
+    default: {
+      drawChrome();
+      drawHUD(t);
+      const fear = t >= 158 && t < 175;
+      const grey = fear ? clamp((t - 166) / 5, 0, 1) : 0;
+      if (fear && t > 169) {
+        const k = (t - 169) / 6;
+        g.save();
+        g.translate(Math.sin(t * 50) * 4 * k, Math.cos(t * 43) * 3 * k);
+      }
+      drawPanes(t, { grey, mood: fear && t > 166 ? 'blink' : 'normal' });
+      if (sc.id === 'card1') card1(t);
+      if (sc.id === 'card2') card2(t);
+      if (sc.id === 'card3') card3(t);
+      if (sc.id === 'card4') card4(t);
+      if (sc.id === 'short') sceneShortExtras(t);
+      if (t >= 118 && t < 135) scenePaper(t);
+      if (fear) {
+        sceneFear(t);
+        if (t > 169) g.restore();
+      }
+    }
   }
-  if (scene.id === 'tired' && T.interp(T.ctx, t) >= 95) drawWarning(t);
-  if (scene.id === 'new') drawClaudeMd(t);
-  drawChars(t, scene);
-  drawKeys(t);
-  drawSubtitle(t);
-  drawSessionCut(t);
+  vignette();
+  drawSub(t);
+  // 转场：从黑场淡入 / 淡出到黑场
+  for (const [a, b, from, to] of FADES) {
+    if (t >= a && t <= b) {
+      g.fillStyle = `rgba(0,0,0,${lerp(from, to, (t - a) / (b - a))})`;
+      g.fillRect(0, 0, W, H);
+    }
+  }
 }
 window.renderAt = renderAt;
 
 window.ready = (async () => {
-  await document.fonts.load('48px Unifont', '两');
-  await document.fonts.load(`56px ${HEI}`, '两');
+  await document.fonts.load('32px Unifont', '0');
+  await document.fonts.load(`28px ${HEI}`, '两');
 })();
 
-// 直接打开网页时：实时播放（?t=秒 可定格某一帧）
 const params = new URLSearchParams(location.search);
 if (!params.has('render')) {
   window.ready.then(() => {

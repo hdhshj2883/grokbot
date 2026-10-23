@@ -32,7 +32,7 @@ fs.mkdirSync(OUT, { recursive: true });
     return;
   }
 
-  fs.writeFileSync(path.join(OUT, 'cover.png'), await grab(2.6, 'png'));
+  fs.writeFileSync(path.join(OUT, 'cover.png'), await grab(9.6, 'png'));
   const ff = spawn('ffmpeg', [
     '-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(T.FPS), '-c:v', 'mjpeg', '-i', '-',
     '-i', path.join(OUT, 'audio.wav'),
